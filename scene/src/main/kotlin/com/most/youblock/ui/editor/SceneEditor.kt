@@ -1,0 +1,553 @@
+package com.most.youblock
+
+import com.most.youblock.common.R
+import android.content.res.Configuration
+import android.net.Uri
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.rememberAsyncImagePainter
+import coil.request.ImageRequest
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+@Composable
+fun SceneEditor(
+    project: ProjectData,
+    scene: SceneData,
+    onBack: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+
+    val titleFont = FontFamily(Font(R.font.russo_one, FontWeight.Normal))
+    val buttonFont = FontFamily(Font(R.font.aminahs_bold, FontWeight.Normal))
+
+    val bgColor = Color(0xFF2C2C2C)
+    val textPrimary = Color(0xFFE4E6DE)
+    val textSecondary = Color(0xFF8E928D)
+    val cardBg = Color(0xFF383838)
+    val borderColor = Color(0xFF4A4A4A)
+
+    var activeTab by remember { mutableStateOf("objects") }
+    var refreshTick by remember { mutableIntStateOf(0) }
+    var assets by remember { mutableStateOf<List<SceneAsset>>(emptyList()) }
+    var pendingImage by remember { mutableStateOf<Uri?>(null) }
+    var assetToRename by remember { mutableStateOf<SceneAsset?>(null) }
+    var assetToDelete by remember { mutableStateOf<SceneAsset?>(null) }
+
+    val sceneDir = remember(project.id, scene.id) { ProjectManager.getSceneDir(project.id, scene.id) }
+    val assetType: String? = when (activeTab) {
+        "objects" -> SceneAssetManager.TYPE_OBJECTS
+        "sprites" -> SceneAssetManager.TYPE_SPRITES
+        else -> null
+    }
+
+    BackHandler { onBack() }
+
+    val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) pendingImage = uri
+    }
+
+    LaunchedEffect(activeTab, refreshTick) {
+        val dir = sceneDir
+        val type = assetType
+        assets = if (dir != null && type != null) {
+            withContext(Dispatchers.IO) { SceneAssetManager.load(dir, type) }
+        } else {
+            emptyList()
+        }
+    }
+
+    val tabs = listOf(
+        "objects" to LanguageManager.get("tab_objects"),
+        "scripts" to LanguageManager.get("tab_scripts"),
+        "sprites" to LanguageManager.get("tab_sprites"),
+        "sounds" to LanguageManager.get("tab_sounds"),
+        "fonts" to LanguageManager.get("tab_fonts"),
+        "video" to LanguageManager.get("tab_video")
+    )
+
+    val onPlus: () -> Unit = {
+        if (assetType != null && sceneDir != null) {
+            pickImage.launch("image/*")
+        } else {
+            Toast.makeText(context, LanguageManager.get("soon"), Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val onAssetAction: (SceneAsset, ItemAction) -> Unit = { asset, action ->
+        val dir = sceneDir
+        val type = assetType
+        if (dir != null && type != null) {
+            when (action) {
+                ItemAction.COPY -> {
+                    val newName = "${asset.name} (${LanguageManager.get("copy_suffix")})"
+                    scope.launch {
+                        val ok = withContext(Dispatchers.IO) {
+                            SceneAssetManager.copy(dir, type, asset.id, newName)
+                        }
+                        if (ok) refreshTick++
+                        Toast.makeText(
+                            context,
+                            LanguageManager.get(if (ok) "item_copied" else "error_action"),
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+                ItemAction.RENAME -> assetToRename = asset
+                ItemAction.DELETE -> assetToDelete = asset
+                ItemAction.OPTIONS -> Toast.makeText(context, LanguageManager.get("options_soon"), Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    // ---------- Диалоги ----------
+
+    pendingImage?.let { uri ->
+        val dir = sceneDir
+        val type = assetType
+        NameInputDialog(
+            isTaken = { n -> dir != null && type != null && SceneAssetManager.isNameTaken(dir, type, n) },
+            title = LanguageManager.get(
+                if (type == SceneAssetManager.TYPE_SPRITES) "new_sprite_title" else "new_object_title"
+            ),
+            initialName = "",
+            onDismiss = { pendingImage = null },
+            onConfirm = { name ->
+                pendingImage = null
+                if (dir != null && type != null) {
+                    scope.launch {
+                        val ok = withContext(Dispatchers.IO) {
+                            SceneAssetManager.add(context, dir, type, name, uri)
+                        }
+                        if (ok) refreshTick++
+                        Toast.makeText(
+                            context,
+                            LanguageManager.get(if (ok) "options_saved" else "error_action"),
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+            }
+        )
+    }
+
+    assetToRename?.let { target ->
+        val dir = sceneDir
+        val type = assetType
+        NameInputDialog(
+            isTaken = { n -> dir != null && type != null && SceneAssetManager.isNameTaken(dir, type, n, target.id) },
+            title = LanguageManager.get("rename_title"),
+            initialName = target.name,
+            onDismiss = { assetToRename = null },
+            onConfirm = { newName ->
+                assetToRename = null
+                if (dir != null && type != null && newName != target.name) {
+                    scope.launch {
+                        val ok = withContext(Dispatchers.IO) {
+                            SceneAssetManager.rename(dir, type, target.id, newName)
+                        }
+                        if (ok) refreshTick++
+                        Toast.makeText(
+                            context,
+                            LanguageManager.get(if (ok) "item_renamed" else "error_action"),
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+            }
+        )
+    }
+
+    assetToDelete?.let { target ->
+        val dir = sceneDir
+        val type = assetType
+        DeleteItemDialog(
+            name = target.name,
+            onDismiss = { assetToDelete = null },
+            onConfirm = {
+                assetToDelete = null
+                if (dir != null && type != null) {
+                    scope.launch {
+                        val ok = withContext(Dispatchers.IO) {
+                            SceneAssetManager.delete(dir, type, target.id)
+                        }
+                        if (ok) refreshTick++
+                        Toast.makeText(
+                            context,
+                            LanguageManager.get(if (ok) "item_deleted" else "error_action"),
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+            }
+        )
+    }
+
+    // ---------- Общие элементы ----------
+
+    val backButton: @Composable () -> Unit = {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(cardBg)
+                .border(1.dp, borderColor, CircleShape)
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onBack() },
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(modifier = Modifier.size(20.dp)) {
+                val strokeWidth = 2.dp.toPx()
+                val cap = StrokeCap.Round
+                drawLine(textPrimary, Offset(size.width, size.height / 2), Offset(size.width * 0.1f, size.height / 2), strokeWidth, cap)
+                drawLine(textPrimary, Offset(size.width * 0.1f, size.height / 2), Offset(size.width * 0.4f, size.height * 0.1f), strokeWidth, cap)
+                drawLine(textPrimary, Offset(size.width * 0.1f, size.height / 2), Offset(size.width * 0.4f, size.height * 0.9f), strokeWidth, cap)
+            }
+        }
+    }
+
+    val header: @Composable () -> Unit = {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 36.dp, start = 16.dp, end = 16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            backButton()
+            Text(
+                text = scene.name,
+                color = textPrimary,
+                fontSize = 24.sp,
+                fontFamily = titleFont,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 16.dp).weight(1f)
+            )
+        }
+    }
+
+    val tabChip: @Composable (key: String, title: String, modifier: Modifier) -> Unit = { key, title, modifier ->
+        val isSelected = activeTab == key
+        Box(
+            modifier = modifier
+                .clip(RoundedCornerShape(12.dp))
+                .background(if (isSelected) textPrimary else cardBg)
+                .border(1.dp, if (isSelected) textPrimary else borderColor, RoundedCornerShape(12.dp))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) { activeTab = key }
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            Text(
+                text = title,
+                color = if (isSelected) bgColor else textSecondary,
+                fontSize = 14.sp,
+                fontFamily = buttonFont
+            )
+        }
+    }
+
+    val plusButton: @Composable (() -> Unit) -> Unit = { onClick ->
+        Box(
+            modifier = Modifier
+                .size(72.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(cardBg)
+                .border(1.dp, borderColor, RoundedCornerShape(16.dp))
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onClick() },
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(modifier = Modifier.size(32.dp)) {
+                val stroke = 3.dp.toPx()
+                val cap = StrokeCap.Round
+                drawLine(textPrimary, Offset(size.width / 2, 0f), Offset(size.width / 2, size.height), stroke, cap)
+                drawLine(textPrimary, Offset(0f, size.height / 2), Offset(size.width, size.height / 2), stroke, cap)
+            }
+        }
+    }
+
+    val playButton: @Composable () -> Unit = {
+        Box(
+            modifier = Modifier
+                .size(72.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(cardBg)
+                .border(1.dp, borderColor, RoundedCornerShape(16.dp))
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { },
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(modifier = Modifier.size(32.dp)) {
+                val path = Path().apply {
+                    moveTo(size.width * 0.2f, 0f)
+                    lineTo(size.width * 0.2f, size.height)
+                    lineTo(size.width, size.height / 2)
+                    close()
+                }
+                drawPath(path = path, color = textPrimary)
+            }
+        }
+    }
+
+    val contentArea: @Composable (Modifier) -> Unit = { modifier ->
+        Box(modifier = modifier, contentAlignment = Alignment.Center) {
+            val currentTabTitle = tabs.find { it.first == activeTab }?.second ?: ""
+            when {
+                assetType == null -> {
+                    Text(
+                        text = "Содержимое вкладки:\n$currentTabTitle",
+                        color = textSecondary,
+                        fontFamily = buttonFont,
+                        textAlign = TextAlign.Center
+                    )
+                }
+                assets.isEmpty() -> {
+                    Text(
+                        text = LanguageManager.get(
+                            if (assetType == SceneAssetManager.TYPE_SPRITES) "no_sprites" else "no_objects"
+                        ),
+                        color = textSecondary,
+                        fontSize = 16.sp,
+                        fontFamily = buttonFont,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 32.dp)
+                    )
+                }
+                else -> {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(2),
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(assets, key = { it.id }) { asset ->
+                            val path = asset.imagePath
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(1f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(cardBg)
+                                    .border(1.dp, borderColor, RoundedCornerShape(12.dp))
+                            ) {
+                                Column(
+                                    modifier = Modifier.fillMaxSize().padding(8.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    if (path != null) {
+                                        Image(
+                                            painter = rememberAsyncImagePainter(
+                                                model = ImageRequest.Builder(context).data(File(path)).crossfade(true).build()
+                                            ),
+                                            contentDescription = "Asset",
+                                            modifier = Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(8.dp)),
+                                            contentScale = ContentScale.Crop
+                                        )
+                                    } else {
+                                        Image(
+                                            painter = painterResource(id = R.drawable.defscene),
+                                            contentDescription = "Default Asset",
+                                            modifier = Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(8.dp)),
+                                            contentScale = ContentScale.Crop
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        text = asset.name,
+                                        color = textPrimary,
+                                        fontSize = 14.sp,
+                                        fontFamily = titleFont,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                                ItemActionsButton(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(4.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xCC383838))
+                                ) { action -> onAssetAction(asset, action) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------- Разметка ----------
+
+    if (isLandscape) {
+        Column(modifier = Modifier.fillMaxSize().background(bgColor)) {
+            header()
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                LazyColumn(
+                    modifier = Modifier
+                        .width(150.dp)
+                        .fillMaxHeight()
+                        .padding(bottom = 24.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)
+                ) {
+                    items(tabs) { (key, title) ->
+                        tabChip(key, title, Modifier.fillMaxWidth())
+                    }
+                }
+
+                contentArea(Modifier.weight(1f).fillMaxHeight())
+
+                Column(
+                    modifier = Modifier.fillMaxHeight().padding(end = 24.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    plusButton(onPlus)
+                    Spacer(modifier = Modifier.height(16.dp))
+                    playButton()
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+    } else {
+        Column(modifier = Modifier.fillMaxSize().background(bgColor)) {
+            header()
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            LazyRow(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(tabs) { (key, title) ->
+                    tabChip(key, title, Modifier)
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            contentArea(Modifier.weight(1f).fillMaxWidth())
+
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 32.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                plusButton(onPlus)
+                Spacer(modifier = Modifier.width(16.dp))
+                playButton()
+            }
+        }
+    }
+}
+
+@Composable
+private fun NameInputDialog(
+    title: String,
+    initialName: String,
+    isTaken: (String) -> Boolean = { false },
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit
+) {
+    var text by remember { mutableStateOf(initialName) }
+    val taken = text.trim().isNotEmpty() && isTaken(text.trim())
+
+    val textPrimary = Color(0xFFE4E6DE)
+    val textSecondary = Color(0xFF8E928D)
+    val cardBg = Color(0xFF383838)
+    val borderColor = Color(0xFF4A4A4A)
+    val titleFont = FontFamily(Font(R.font.russo_one, FontWeight.Normal))
+    val buttonFont = FontFamily(Font(R.font.aminahs_bold, FontWeight.Normal))
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = cardBg,
+        title = { Text(title, color = textPrimary, fontFamily = titleFont) },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                singleLine = true,
+                isError = taken,
+                supportingText = {
+                    if (taken) Text(LanguageManager.get("name_taken"), color = Color(0xFFE07A7A), fontFamily = buttonFont)
+                },
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = textPrimary,
+                    unfocusedTextColor = textPrimary,
+                    focusedBorderColor = textPrimary,
+                    unfocusedBorderColor = borderColor,
+                    cursorColor = textPrimary
+                )
+            )
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(text.trim()) },
+                enabled = text.isNotBlank() && !taken
+            ) {
+                Text(
+                    LanguageManager.get("save"),
+                    color = if (text.isNotBlank() && !taken) textPrimary else textSecondary,
+                    fontFamily = buttonFont
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(LanguageManager.get("cancel"), color = textSecondary, fontFamily = buttonFont)
+            }
+        }
+    )
+}
