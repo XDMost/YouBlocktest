@@ -57,5 +57,6 @@ tasks.register('packageWindows', Exec) {
         '--main-jar', 'YouBlock.jar',
         '--main-class', 'com.most.youblock.desktop.DesktopLauncher',
         '--dest', jpackageOutput.get().asFile.absolutePath,
-        '--java-options', '-Xmx1g'
+        '--java-options', '-Xint',
+        '--java-options', '-XX:+UseSerialGC'
 }
