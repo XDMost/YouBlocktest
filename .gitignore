@@ -1,11 +1,17 @@
-# Ignore Gradle project-specific cache directory
-.gradle
+# Сборки
+build/
+*/build/
+.gradle/
+*.apk
+*.aab
 
-# Ignore ACS editor directory
-.acside
+# Локальные настройки (путь к SDK и т.п.)
+local.properties
 
-# Ignore Kotlin directory
-.kotlin
+# Нативные библиотеки libGDX, копируются сборкой
+/app/libs/
 
-# Ignore Gradle build output directory
-build
+# IDE
+.idea/
+*.iml
+.acside/

@@ -19,7 +19,7 @@ jobs:
           java-version: '17'
 
       - name: Build YouBlock.exe
-        run: .\gradlew.bat -c settings-desktop.gradle.kts :desktop:packageWindows
+        run: .\gradlew.bat -p desktop-build :desktop:packageWindows
 
       - name: Upload app folder
         uses: actions/upload-artifact@v4
