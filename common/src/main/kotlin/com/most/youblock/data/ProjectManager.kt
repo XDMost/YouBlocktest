@@ -56,6 +56,21 @@ object ProjectManager {
         return root
     }
 
+    // Скрывает YouBlockProject от галереи: .nomedia в корне действует и на вложенные папки
+    fun hideFromGallery(context: Context) {
+        val root = getRootDir()
+        val marker = File(root, ".nomedia")
+        if (!marker.exists()) {
+            try {
+                marker.createNewFile()
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to create .nomedia", e)
+                return
+            }
+        }
+        android.media.MediaScannerConnection.scanFile(context, arrayOf(root.absolutePath), null, null)
+    }
+
     // ---------- Вспомогательные функции ----------
 
     private fun sanitizeName(name: String): String {
@@ -196,6 +211,12 @@ object ProjectManager {
             obj.optString("id") != excludeId &&
                 obj.optString("name").equals(name.trim(), ignoreCase = true)
         }
+    }
+
+    // Имя копии: убирает уже стоящий суффикс копии и добавляет один новый
+    fun copyName(name: String, suffix: String): String {
+        val base = name.replace(Regex(Regex.escape(" ($suffix)") + "( \\d+)?$"), "")
+        return "$base ($suffix)"
     }
 
     private fun uniqueName(base: String, taken: (String) -> Boolean): String {

@@ -73,6 +73,7 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(resumeTick) {
                 try {
                     projects = withContext(Dispatchers.IO) {
+                        ProjectManager.hideFromGallery(context)
                         ProjectManager.migrateLegacy(context)
                         ProjectManager.loadProjects(context)
                     }
@@ -108,7 +109,7 @@ class MainActivity : ComponentActivity() {
             val onProjectAction: (ProjectData, ItemAction) -> Unit = { project, action ->
                 when (action) {
                     ItemAction.COPY -> {
-                        val newName = "${project.name} (${LanguageManager.get("copy_suffix")})"
+                        val newName = ProjectManager.copyName(project.name, LanguageManager.get("copy_suffix"))
                         scope.launch {
                             val ok = withContext(Dispatchers.IO) {
                                 ProjectManager.copyProject(context, project.id, newName)
@@ -132,7 +133,7 @@ class MainActivity : ComponentActivity() {
                 if (project != null) {
                     when (action) {
                         ItemAction.COPY -> {
-                            val newName = "${scene.name} (${LanguageManager.get("copy_suffix")})"
+                            val newName = ProjectManager.copyName(scene.name, LanguageManager.get("copy_suffix"))
                             scope.launch {
                                 val ok = withContext(Dispatchers.IO) {
                                     ProjectManager.copyScene(context, project.id, scene.id, newName)

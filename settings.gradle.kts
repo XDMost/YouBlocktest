@@ -16,4 +16,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "YouBlock"
 
-include(":app", ":common", ":scene")
+include(":app", ":common", ":scene", ":core")

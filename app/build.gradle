@@ -5,6 +5,13 @@ plugins {
 }
 
 android {
+    sourceSets {
+        main {
+            // Нативные .so для libGDX копируются сюда задачей copyAndroidNatives
+            jniLibs.srcDirs = ['libs']
+        }
+    }
+
     namespace 'com.most.youblock'
     compileSdk 36
 
@@ -35,6 +42,8 @@ android {
 
 dependencies {
     implementation project(':common')
+    implementation project(':core')
+    implementation libs.libgdx.backend.android
     implementation project(':scene')
 
     // Базовые зависимости
@@ -59,3 +68,37 @@ dependencies {
     debugImplementation libs.androidx.ui.tooling
     debugImplementation libs.androidx.ui.test.manifest
 }
+
+// ---------- libGDX: нативные библиотеки для Android ----------
+configurations {
+    natives
+}
+
+dependencies {
+    natives "com.badlogicgames.gdx:gdx-platform:${libs.versions.gdx.get()}:natives-armeabi-v7a"
+    natives "com.badlogicgames.gdx:gdx-platform:${libs.versions.gdx.get()}:natives-arm64-v8a"
+    natives "com.badlogicgames.gdx:gdx-platform:${libs.versions.gdx.get()}:natives-x86"
+    natives "com.badlogicgames.gdx:gdx-platform:${libs.versions.gdx.get()}:natives-x86_64"
+}
+
+task copyAndroidNatives() {
+    doFirst {
+        def abis = ["armeabi-v7a", "arm64-v8a", "x86", "x86_64"]
+        abis.each { file("libs/$it").mkdirs() }
+        configurations.natives.copy().files.each { jar ->
+            def abi = abis.find { jar.name.endsWith("natives-${it}.jar") }
+            if (abi != null) {
+                copy {
+                    from zipTree(jar)
+                    into file("libs/$abi")
+                    include "*.so"
+                }
+            }
+        }
+    }
+}
+
+tasks.matching { it.name.contains("merge") && it.name.contains("JniLibFolders") }.all {
+    it.dependsOn 'copyAndroidNatives'
+}
+

@@ -125,7 +125,7 @@ fun SceneEditor(
         if (dir != null && type != null) {
             when (action) {
                 ItemAction.COPY -> {
-                    val newName = "${asset.name} (${LanguageManager.get("copy_suffix")})"
+                    val newName = ProjectManager.copyName(asset.name, LanguageManager.get("copy_suffix"))
                     scope.launch {
                         val ok = withContext(Dispatchers.IO) {
                             SceneAssetManager.copy(dir, type, asset.id, newName)
@@ -358,7 +358,7 @@ fun SceneEditor(
                 }
                 else -> {
                     LazyVerticalGrid(
-                        columns = GridCells.Fixed(2),
+                        columns = if (isLandscape) GridCells.Adaptive(minSize = 120.dp) else GridCells.Fixed(2),
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(8.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
