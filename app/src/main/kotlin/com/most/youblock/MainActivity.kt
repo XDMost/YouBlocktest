@@ -191,7 +191,14 @@ class MainActivity : ComponentActivity() {
                         SceneEditor(
                             project = currentProject!!,
                             scene = currentScene!!,
-                            onBack = { currentScreen = "scenes" }
+                            onBack = { currentScreen = "scenes" },
+                            onPlay = {
+                                val dir = ProjectManager.getSceneDir(currentProject!!.id, currentScene!!.id)
+                                startActivity(
+                                    Intent(this@MainActivity, GameActivity::class.java)
+                                        .putExtra(GameActivity.EXTRA_SCENE_DIR, dir?.absolutePath)
+                                )
+                            }
                         )
                     }
                 }

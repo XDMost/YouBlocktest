@@ -57,7 +57,8 @@ import java.io.File
 fun SceneEditor(
     project: ProjectData,
     scene: SceneData,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onPlay: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -317,7 +318,7 @@ fun SceneEditor(
                 .clip(RoundedCornerShape(16.dp))
                 .background(cardBg)
                 .border(1.dp, borderColor, RoundedCornerShape(16.dp))
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { },
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onPlay() },
             contentAlignment = Alignment.Center
         ) {
             Canvas(modifier = Modifier.size(32.dp)) {
