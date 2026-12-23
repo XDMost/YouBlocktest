@@ -24,7 +24,6 @@ class GameActivity : AndroidApplication() {
             useAccelerometer = false
             useCompass = false
             useImmersiveMode = true
-            hideStatusBar = true
         }
 
         initialize(YouBlockGame(scenes) { finish() }, config)
