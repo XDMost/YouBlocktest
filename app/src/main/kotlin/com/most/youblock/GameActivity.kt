@@ -13,9 +13,12 @@ import java.io.File
 
 /**
  * Игра для одной сцены: libGDX рисует мир, Canvas рисует меню поверх.
- * Ориентация берётся из проекта: вертикальный — портрет, горизонтальный — альбом.
+ * Ориентация принудительная: горизонтальный проект всегда в альбоме,
+ * вертикальный — всегда в портрете, даже если включён автоповорот.
  */
 class GameActivity : AndroidApplication() {
+
+    private var forcedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -23,11 +26,12 @@ class GameActivity : AndroidApplication() {
         val scene = intent.getStringExtra(EXTRA_SCENE_DIR)
             ?.let { SceneLoader.loadScene(FileHandle(File(it))) }
 
-        requestedOrientation = if (scene?.isVertical == true) {
+        forcedOrientation = if (scene?.isVertical == true) {
             ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         } else {
             ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
         }
+        applyForcedOrientation()
 
         val config = AndroidApplicationConfiguration().apply {
             useAccelerometer = false
@@ -48,6 +52,18 @@ class GameActivity : AndroidApplication() {
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         )
         setContentView(root)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Возврат из других экранов (например, после выхода из меню): снова фиксируем ориентацию
+        applyForcedOrientation()
+    }
+
+    private fun applyForcedOrientation() {
+        if (requestedOrientation != forcedOrientation) {
+            requestedOrientation = forcedOrientation
+        }
     }
 
     companion object {

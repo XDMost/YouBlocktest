@@ -316,7 +316,7 @@ class YouBlockGame(
 
         batch.projectionMatrix = uiCamera.combined
         batch.begin()
-        font.draw(batch, title, 24f, worldH - 24f)
+        if (current == null) font.draw(batch, title, 24f, worldH - 24f)
         batch.end()
     }
 
