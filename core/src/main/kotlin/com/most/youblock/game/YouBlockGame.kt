@@ -14,15 +14,17 @@ import com.badlogic.gdx.graphics.g2d.GlyphLayout
 import com.badlogic.gdx.graphics.g2d.SpriteBatch
 import com.badlogic.gdx.graphics.g2d.freetype.FreeTypeFontGenerator
 import com.badlogic.gdx.graphics.glutils.ShapeRenderer
+import com.badlogic.gdx.math.MathUtils
 import com.badlogic.gdx.math.Vector3
 import com.badlogic.gdx.utils.viewport.FitViewport
+import kotlin.math.abs
 
 /**
  * Показ сцен.
- * Координаты: (0,0) — центр экрана.
- * Вертикальные проекты показываются в мире 720x1280, горизонтальные — 1280x720.
- * Меню: круглая кнопка справа сверху. Открывает панель: закрыть меню, показать координаты, выход.
- * Переключение сцен: стрелки на ПК, касание левой или правой трети экрана на телефоне.
+ * Координаты: (0,0) — центр экрана. Вертикальные проекты — мир 720x1280, горизонтальные — 1280x720.
+ * Меню: кнопка в правом верхнем углу. По нажатию вырастает панель с тремя кнопками:
+ * закрыть меню (кнопка превращается в крестик), координаты, выход обратно.
+ * Открытие и закрытие анимированы.
  */
 class YouBlockGame(
     private val scenes: List<LoadedScene>,
@@ -42,13 +44,17 @@ class YouBlockGame(
         private val DEFAULT_BACKGROUND = Color(0f, 0f, 0f, 1f)
         private val BUTTON = Color(0.196f, 0.227f, 0.286f, 1f)
         private val PANEL = Color(0.145f, 0.176f, 0.231f, 1f)
-        private val RED = Color(0.580f, 0.145f, 0.157f, 1f)
-        private val WHITE = Color(0.97f, 0.97f, 0.97f, 1f)
+        private val RING = Color(0.30f, 0.34f, 0.42f, 1f)
+        private val RED = Color(0.62f, 0.16f, 0.18f, 1f)
+        private val ICON = Color(0.93f, 0.94f, 0.91f, 1f)
+        private val SHADOW = Color(0f, 0f, 0f, 0.45f)
+        private val GLOSS = Color(1f, 1f, 1f, 0.07f)
 
-        private const val BTN_R = 28f
-        private const val MENU_MARGIN = 48f
-        private const val PANEL_W = 80f
-        private const val GAP = 96f
+        private const val MENU_R = 44f      // радиус главной кнопки
+        private const val SUB_R = 36f       // радиус кнопок панели
+        private const val GAP = 92f         // расстояние между кнопками панели
+        private const val MARGIN = 64f      // отступ главной кнопки от угла
+        private const val ANIM_SPEED = 12f  // скорость анимации (больше — быстрее)
     }
 
     private lateinit var batch: SpriteBatch
@@ -66,6 +72,7 @@ class YouBlockGame(
     private var index = 0
     private var current: SceneRender? = null
     private var menuOpen = false
+    private var menuAnim = 0f           // 0 — закрыто, 1 — открыто
     private var showCoords = false
 
     /** Подготовленная сцена: текстуры и размеры уже вычислены. */
@@ -102,6 +109,7 @@ class YouBlockGame(
     }
 
     override fun render() {
+        updateMenuAnimation()
         val uiHandled = handleUi()
         if (!uiHandled) handleSceneSwitch()
 
@@ -120,6 +128,26 @@ class YouBlockGame(
 
         uiViewport.apply()
         drawUi(r?.title ?: "Сцены не найдены")
+    }
+
+    // ---------- Анимация меню ----------
+
+    private fun updateMenuAnimation() {
+        val target = if (menuOpen) 1f else 0f
+        menuAnim += (target - menuAnim) * MathUtils.clamp(Gdx.graphics.deltaTime * ANIM_SPEED, 0f, 1f)
+        if (abs(target - menuAnim) < 0.002f) menuAnim = target
+    }
+
+    /** Плавная кривая: медленный старт и конец. */
+    private fun ease(t: Float): Float {
+        val c = MathUtils.clamp(t, 0f, 1f)
+        return c * c * (3f - 2f * c)
+    }
+
+    /** Масштаб кнопки панели с задержкой: 0 — не видна, 1 — полностью. */
+    private fun itemScale(i: Int): Float {
+        val raw = (menuAnim - 0.25f - (i - 1) * 0.2f) / 0.6f
+        return ease(raw)
     }
 
     // ---------- Размер мира и вьюпорты ----------
@@ -144,6 +172,10 @@ class YouBlockGame(
 
     // ---------- Ввод ----------
 
+    private fun menuCenterX() = worldW - MARGIN
+    private fun menuCenterY() = worldH - MARGIN
+    private fun panelY(i: Int) = menuCenterY() - i * GAP
+
     /** Возвращает true, если касание пришлось на меню. */
     private fun handleUi(): Boolean {
         if (!Gdx.input.justTouched()) return false
@@ -153,20 +185,23 @@ class YouBlockGame(
         val ty = touch.y
         val cx = menuCenterX()
 
-        if (!menuOpen) {
-            if (inCircle(tx, ty, cx, menuCenterY(), BTN_R + 6f)) {
-                menuOpen = true
-                return true
-            }
-            return false
+        // Главная кнопка: открывает и закрывает меню
+        if (inCircle(tx, ty, cx, menuCenterY(), MENU_R + 8f)) {
+            menuOpen = !menuOpen
+            return true
         }
+        if (!menuOpen) return false
 
-        when {
-            inCircle(tx, ty, cx, panelY(0), BTN_R + 6f) -> menuOpen = false          // закрыть меню
-            inCircle(tx, ty, cx, panelY(1), BTN_R + 6f) -> showCoords = !showCoords  // координаты
-            inCircle(tx, ty, cx, panelY(2), BTN_R + 6f) -> onExit()                  // выход
-            else -> menuOpen = false                                                 // мимо панели
+        // Кнопки панели принимаются, когда они почти полностью появились
+        if (itemScale(1) > 0.8f && inCircle(tx, ty, cx, panelY(1), SUB_R + 8f)) {
+            showCoords = !showCoords
+            return true
         }
+        if (itemScale(2) > 0.8f && inCircle(tx, ty, cx, panelY(2), SUB_R + 8f)) {
+            onExit()
+            return true
+        }
+        menuOpen = false // касание мимо панели закрывает её
         return true
     }
 
@@ -198,13 +233,7 @@ class YouBlockGame(
         current = prepare(scenes[index])
     }
 
-    // ---------- Расположение меню (в координатах мира UI) ----------
-
-    private fun menuCenterX() = worldW - MENU_MARGIN
-    private fun menuCenterY() = worldH - MENU_MARGIN
-    private fun panelY(i: Int) = menuCenterY() - i * GAP
-
-    // ---------- Отрисовка ----------
+    // ---------- Отрисовка мира ----------
 
     private fun drawWorld(r: SceneRender) {
         batch.projectionMatrix = camera.combined
@@ -215,10 +244,6 @@ class YouBlockGame(
             val w = r.widths[i]
             val h = r.heights[i]
             batch.draw(tex, obj.x - w / 2f, obj.y - h / 2f, w, h)
-        }
-        for (i in r.scene.objects.indices) {
-            val obj = r.scene.objects[i]
-            font.draw(batch, obj.name, obj.x, obj.y - r.heights[i] / 2f - 4f)
         }
         batch.end()
     }
@@ -264,50 +289,109 @@ class YouBlockGame(
         batch.end()
     }
 
+    // ---------- Отрисовка меню ----------
+
     private fun drawUi(title: String) {
-        val cx = menuCenterX()
         shapes.projectionMatrix = uiCamera.combined
         shapes.begin(ShapeRenderer.ShapeType.Filled)
 
-        if (!menuOpen) {
-            shapes.color = BUTTON
-            shapes.circle(cx, menuCenterY(), BTN_R)
-            shapes.color = WHITE
-            for (k in 0..2) shapes.rect(cx - 14f, menuCenterY() - 10f + k * 10f, 28f, 3f)
-        } else {
-            shapes.color = PANEL
-            shapes.rect(cx - PANEL_W / 2f, panelY(2) - 40f, PANEL_W, (menuCenterY() + 40f) - (panelY(2) - 40f))
-            shapes.color = BUTTON
-            shapes.circle(cx, panelY(0), BTN_R)
-            shapes.circle(cx, panelY(1), BTN_R)
-            shapes.color = RED
-            shapes.circle(cx, panelY(2), BTN_R)
-
-            // Крестик «закрыть»
-            drawX(cx, panelY(0), 12f, WHITE)
-
-            // Квадрат «координаты»: заполненный, когда координаты включены
-            val sy = panelY(1)
-            shapes.color = WHITE
-            shapes.rect(cx - 13f, sy - 13f, 26f, 26f)
-            shapes.color = if (showCoords) WHITE else BUTTON
-            shapes.rect(cx - 9f, sy - 9f, 18f, 18f)
-
-            // Крестик «выход»
-            drawX(cx, panelY(2), 12f, WHITE)
+        if (menuAnim > 0.001f) drawPanel()
+        for (i in 1..2) {
+            val s = itemScale(i)
+            if (s > 0.001f) drawSubItem(i, s)
         }
+        drawMainButton()
+
         shapes.end()
 
         batch.projectionMatrix = uiCamera.combined
         batch.begin()
-        font.draw(batch, title, 20f, worldH - 20f)
+        font.draw(batch, title, 24f, worldH - 24f)
         batch.end()
+    }
+
+    /** Панель растёт вниз от главной кнопки. */
+    private fun drawPanel() {
+        val cx = menuCenterX()
+        val cy = menuCenterY()
+        val r = MENU_R
+        val fullBottom = panelY(2) - SUB_R - 22f
+        val curBottom = cy - (cy - fullBottom) * ease(menuAnim)
+        val cBottom = curBottom + r
+
+        drawCapsule(cx + 3f, cy - 6f, cBottom - 6f, r + 4f, SHADOW)
+        drawCapsule(cx, cy, cBottom, r + 3f, RING)
+        drawCapsule(cx, cy, cBottom, r, PANEL)
+    }
+
+    /** Капсула между центрами верхнего и нижнего кругов. */
+    private fun drawCapsule(cx: Float, cyTop: Float, cyBottom: Float, r: Float, color: Color) {
+        shapes.color = color
+        shapes.circle(cx, cyTop, r)
+        shapes.circle(cx, cyBottom, r)
+        shapes.rect(cx - r, cyBottom, r * 2f, cyTop - cyBottom)
+    }
+
+    /** Кнопка панели: появляется с масштабом, с кольцом, тенью и бликом. */
+    private fun drawSubItem(i: Int, s: Float) {
+        val cx = menuCenterX()
+        val cy = panelY(i)
+        val r = SUB_R * s
+        val fill = if (i == 2) RED else BUTTON
+
+        drawRound(cx, cy, r, fill)
+
+        if (i == 1) {
+            // Квадрат: контур, заполненный, когда координаты включены
+            val half = 13f * s
+            shapes.color = ICON
+            shapes.rect(cx - half, cy - half, half * 2f, half * 2f)
+            shapes.color = if (showCoords) ICON else fill
+            val inner = 8f * s
+            shapes.rect(cx - inner, cy - inner, inner * 2f, inner * 2f)
+        } else {
+            drawX(cx, cy, 11f * s, ICON)
+        }
+    }
+
+    /** Главная кнопка: три полоски, при открытии превращаются в крестик. */
+    private fun drawMainButton() {
+        val cx = menuCenterX()
+        val cy = menuCenterY()
+        drawRound(cx, cy, MENU_R, BUTTON)
+
+        val e = ease(menuAnim)
+        val gap = 10f * (1f - e)
+        shapes.color = ICON
+        drawBar(cx, cy + gap, 26f, 45f * e, 4.5f)
+        drawBar(cx, cy, 26f * (1f - e), 0f, 4.5f)
+        drawBar(cx, cy - gap, 26f, -45f * e, 4.5f)
+    }
+
+    /** Круглая кнопка: тень, кольцо, заливка и блик сверху. */
+    private fun drawRound(cx: Float, cy: Float, r: Float, fill: Color) {
+        shapes.color = SHADOW
+        shapes.circle(cx + 1.5f, cy - 3f, r + 3f)
+        shapes.color = RING
+        shapes.circle(cx, cy, r + 2f)
+        shapes.color = fill
+        shapes.circle(cx, cy, r)
+        shapes.color = GLOSS
+        shapes.circle(cx, cy + r * 0.38f, r * 0.55f)
+    }
+
+    /** Полоска заданной длины, повёрнутая на угол, с центром в (x, y). */
+    private fun drawBar(x: Float, y: Float, len: Float, angleDeg: Float, thick: Float) {
+        if (len <= 0.5f) return
+        val dx = MathUtils.cosDeg(angleDeg) * len / 2f
+        val dy = MathUtils.sinDeg(angleDeg) * len / 2f
+        shapes.rectLine(x - dx, y - dy, x + dx, y + dy, thick)
     }
 
     private fun drawX(cx: Float, cy: Float, half: Float, c: Color) {
         shapes.color = c
-        shapes.rectLine(cx - half, cy - half, cx + half, cy + half, 4f)
-        shapes.rectLine(cx - half, cy + half, cx + half, cy - half, 4f)
+        shapes.rectLine(cx - half, cy - half, cx + half, cy + half, 5f)
+        shapes.rectLine(cx - half, cy + half, cx + half, cy - half, 5f)
     }
 
     // ---------- Подготовка сцен ----------
