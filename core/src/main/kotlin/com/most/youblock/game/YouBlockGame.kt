@@ -100,7 +100,6 @@ class YouBlockGame(
         uiCamera = OrthographicCamera()
         uiViewport = FitViewport(LANDSCAPE_W, LANDSCAPE_H, uiCamera)
         if (scenes.isNotEmpty()) {
-            applyWorld(scenes[index].isVertical)
             current = prepare(scenes[index])
         }
     }
@@ -160,18 +159,16 @@ class YouBlockGame(
 
     // ---------- Размер мира и вьюпорты ----------
 
-    private fun applyWorld(vertical: Boolean) {
-        val w = if (vertical) PORTRAIT_W else LANDSCAPE_W
-        val h = if (vertical) PORTRAIT_H else LANDSCAPE_H
-        if (w == worldW && h == worldH) return
-        worldW = w
-        worldH = h
-        viewport.setWorldSize(w, h)
-        uiViewport.setWorldSize(w, h)
-        resizeViews(Gdx.graphics.width, Gdx.graphics.height)
-    }
-
+    /**
+     * Мир равен экрану телефона в dp: пиксели, поделённые на плотность.
+     * Полей нет, (0,0) — центр экрана. На ПК плотность 1, мир равен окну.
+     */
     private fun resizeViews(width: Int, height: Int) {
+        val density = Gdx.graphics.density.takeIf { it > 0f } ?: 1f
+        worldW = width / density
+        worldH = height / density
+        viewport.setWorldSize(worldW, worldH)
+        uiViewport.setWorldSize(worldW, worldH)
         viewport.update(width, height, true)
         camera.position.set(0f, 0f, 0f) // (0,0) сцены — центр экрана
         camera.update()
@@ -236,7 +233,6 @@ class YouBlockGame(
 
     private fun step(direction: Int) {
         index = (index + direction + scenes.size) % scenes.size
-        applyWorld(scenes[index].isVertical)
         current?.dispose()
         current = prepare(scenes[index])
     }
