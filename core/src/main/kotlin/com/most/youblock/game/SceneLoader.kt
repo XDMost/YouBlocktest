@@ -3,11 +3,25 @@ package com.most.youblock.game
 import com.badlogic.gdx.files.FileHandle
 import com.badlogic.gdx.utils.JsonReader
 
-/** Объект сцены: имя и картинка (может отсутствовать). */
-data class SceneObject(val name: String, val image: FileHandle?)
+/**
+ * Объект сцены. Координаты (0,0) — центр экрана.
+ * x, y, scale берутся из asset.json, если поля нет — объект стоит в (0,0) в масштабе 1.
+ */
+data class SceneObject(
+    val name: String,
+    val image: FileHandle?,
+    val x: Float = 0f,
+    val y: Float = 0f,
+    val scale: Float = 1f
+)
 
-/** Сцена, готовая к показу. */
-data class LoadedScene(val projectName: String, val sceneName: String, val objects: List<SceneObject>)
+/** Сцена, готовая к показу. background — цвет фона в виде #RRGGBB (необязательно). */
+data class LoadedScene(
+    val projectName: String,
+    val sceneName: String,
+    val objects: List<SceneObject>,
+    val background: String? = null
+)
 
 /**
  * Читает структуру, которую создаёт приложение на телефоне:
@@ -35,23 +49,19 @@ object SceneLoader {
     fun loadScene(sceneDir: FileHandle): LoadedScene? {
         return try {
             if (!sceneDir.isDirectory()) return null
+
             val sceneMeta = sceneDir.child("scene.json")
-            val sceneName = if (sceneMeta.exists()) {
-                reader.parse(sceneMeta).getString("name", sceneDir.name())
-            } else {
-                sceneDir.name()
-            }
+            val sceneJson = if (sceneMeta.exists()) reader.parse(sceneMeta) else null
+            val sceneName = sceneJson?.getString("name", sceneDir.name()) ?: sceneDir.name()
+            val background = sceneJson?.getString("background", null)
 
             // sceneDir -> scenes -> project
             val projectDir = sceneDir.parent().parent()
             val projectMeta = projectDir.child("project.json")
-            val projectName = if (projectMeta.exists()) {
-                reader.parse(projectMeta).getString("name", projectDir.name())
-            } else {
-                projectDir.name()
-            }
+            val projectJson = if (projectMeta.exists()) reader.parse(projectMeta) else null
+            val projectName = projectJson?.getString("name", projectDir.name()) ?: projectDir.name()
 
-            LoadedScene(projectName, sceneName, loadObjects(sceneDir))
+            LoadedScene(projectName, sceneName, loadObjects(sceneDir), background)
         } catch (e: Exception) {
             null
         }
@@ -64,13 +74,14 @@ object SceneLoader {
             .filter { it.isDirectory() }
             .map { dir ->
                 val meta = dir.child("asset.json")
-                val name = if (meta.exists()) {
-                    reader.parse(meta).getString("name", dir.name())
-                } else {
-                    dir.name()
-                }
-                val image = dir.child("image.png").takeIf { it.exists() }
-                SceneObject(name, image)
+                val json = if (meta.exists()) reader.parse(meta) else null
+                SceneObject(
+                    name = json?.getString("name", dir.name()) ?: dir.name(),
+                    image = dir.child("image.png").takeIf { it.exists() },
+                    x = json?.getFloat("x", 0f) ?: 0f,
+                    y = json?.getFloat("y", 0f) ?: 0f,
+                    scale = json?.getFloat("scale", 1f) ?: 1f
+                )
             }
     }
 }

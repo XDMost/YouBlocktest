@@ -25,6 +25,7 @@ dependencies {
     implementation libs.libgdx.backend.lwjgl3
     // Нативные библиотеки для ПК (Windows, Linux, macOS)
     implementation "com.badlogicgames.gdx:gdx-platform:${libs.versions.gdx.get()}:natives-desktop"
+    implementation "com.badlogicgames.gdx:gdx-freetype-platform:${libs.versions.gdx.get()}:natives-desktop"
 }
 
 // Входные файлы для jpackage: jar игры и все библиотеки рядом

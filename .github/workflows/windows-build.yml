@@ -44,13 +44,13 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
 
-      - name: Build debug APK
+      - name: Build unsigned release APK
         run: |
           chmod +x gradlew
-          ./gradlew :app:assembleDebug -PversionCode=${{ github.run_number }}
+          ./gradlew :app:assembleRelease -PversionCode=${{ github.run_number }}
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: YouBlock-apk
-          path: app/build/outputs/apk/debug/*.apk
+          path: app/build/outputs/apk/release/*.apk

@@ -15,16 +15,6 @@ android {
     namespace 'com.most.youblock'
     compileSdk 36
 
-    signingConfigs {
-        debug {
-            storeFile file('keystore/youblock.p12')
-            storePassword 'youblock-test-2026'
-            keyAlias 'youblock'
-            keyPassword 'youblock-test-2026'
-            storeType 'pkcs12'
-        }
-    }
-
     defaultConfig {
         applicationId 'com.most.youblock'
         minSdk 21
@@ -89,6 +79,10 @@ dependencies {
     natives "com.badlogicgames.gdx:gdx-platform:${libs.versions.gdx.get()}:natives-arm64-v8a"
     natives "com.badlogicgames.gdx:gdx-platform:${libs.versions.gdx.get()}:natives-x86"
     natives "com.badlogicgames.gdx:gdx-platform:${libs.versions.gdx.get()}:natives-x86_64"
+    natives "com.badlogicgames.gdx:gdx-freetype-platform:${libs.versions.gdx.get()}:natives-armeabi-v7a"
+    natives "com.badlogicgames.gdx:gdx-freetype-platform:${libs.versions.gdx.get()}:natives-arm64-v8a"
+    natives "com.badlogicgames.gdx:gdx-freetype-platform:${libs.versions.gdx.get()}:natives-x86"
+    natives "com.badlogicgames.gdx:gdx-freetype-platform:${libs.versions.gdx.get()}:natives-x86_64"
 }
 
 task copyAndroidNatives() {

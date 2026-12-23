@@ -10,4 +10,5 @@ java {
 dependencies {
     // Ядро libGDX: общее для Android и ПК
     api libs.libgdx.core
+    api libs.libgdx.freetype
 }

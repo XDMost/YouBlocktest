@@ -24,9 +24,10 @@ class GameActivity : AndroidApplication() {
             useAccelerometer = false
             useCompass = false
             useImmersiveMode = true
+            hideStatusBar = true
         }
 
-        initialize(YouBlockGame(scenes), config)
+        initialize(YouBlockGame(scenes) { finish() }, config)
     }
 
     companion object {

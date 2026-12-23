@@ -21,6 +21,8 @@ fun main(args: Array<String>) {
         setWindowedMode(1280, 720)
         setResizable(true)
         setForegroundFPS(60)
+        setIdleFPS(30)
+        useVsync(true)
     }
     Lwjgl3Application(YouBlockGame(scenes), config)
 }
