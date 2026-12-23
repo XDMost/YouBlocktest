@@ -15,11 +15,21 @@ android {
     namespace 'com.most.youblock'
     compileSdk 36
 
+    signingConfigs {
+        debug {
+            storeFile file('keystore/youblock.p12')
+            storePassword 'youblock-test-2026'
+            keyAlias 'youblock'
+            keyPassword 'youblock-test-2026'
+            storeType 'pkcs12'
+        }
+    }
+
     defaultConfig {
         applicationId 'com.most.youblock'
         minSdk 21
         targetSdk 34
-        versionCode 1
+        versionCode (project.hasProperty('versionCode') ? project.property('versionCode').toInteger() : 1)
         versionName '1.0'
 
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
