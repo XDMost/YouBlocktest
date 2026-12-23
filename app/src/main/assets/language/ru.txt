@@ -58,3 +58,7 @@ name_taken=Такое название уже есть
 new_font_title=Новый шрифт
 no_fonts=Нажмите + чтобы загрузить шрифт
 close=Закрыть
+new_sound_title=Новый звук
+new_video_title=Новое видео
+no_sounds=Нажмите + чтобы добавить звук
+no_video=Нажмите + чтобы добавить видео

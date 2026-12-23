@@ -26,7 +26,11 @@ enum class ItemAction(val labelKey: String) {
 }
 
 @Composable
-fun ItemActionsButton(modifier: Modifier = Modifier, onAction: (ItemAction) -> Unit) {
+fun ItemActionsButton(
+    modifier: Modifier = Modifier,
+    showOptions: Boolean = true,
+    onAction: (ItemAction) -> Unit
+) {
     var expanded by remember { mutableStateOf(false) }
 
     val textPrimary = Color(0xFFE4E6DE)
@@ -58,7 +62,7 @@ fun ItemActionsButton(modifier: Modifier = Modifier, onAction: (ItemAction) -> U
             containerColor = cardBg,
             shape = RoundedCornerShape(12.dp)
         ) {
-            ItemAction.values().forEach { action ->
+            ItemAction.values().filter { showOptions || it != ItemAction.OPTIONS }.forEach { action ->
                 DropdownMenuItem(
                     text = {
                         Text(

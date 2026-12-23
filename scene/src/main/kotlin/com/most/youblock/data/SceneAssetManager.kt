@@ -3,6 +3,7 @@ package com.most.youblock
 import android.content.Context
 import android.net.Uri
 import android.util.Log
+import android.webkit.MimeTypeMap
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -25,6 +26,8 @@ object SceneAssetManager {
     const val TYPE_OBJECTS = "objects"
     const val TYPE_SPRITES = "sprites"
     const val TYPE_FONTS = "fonts"
+    const val TYPE_SOUNDS = "sounds"
+    const val TYPE_VIDEO = "video"
 
     private fun typeDir(sceneDir: File, type: String): File =
         File(File(sceneDir, ASSETS_DIR), type)
@@ -71,6 +74,18 @@ object SceneAssetManager {
             false
         }
 
+    // Имя файла внутри папки объекта зависит от типа; для звука и видео сохраняем расширение
+    private fun fileNameFor(context: Context, type: String, uri: Uri): String {
+        val ext = MimeTypeMap.getSingleton()
+            .getExtensionFromMimeType(context.contentResolver.getType(uri)) ?: "bin"
+        return when (type) {
+            TYPE_FONTS -> FONT_FILE
+            TYPE_SOUNDS -> "sound.$ext"
+            TYPE_VIDEO -> "video.$ext"
+            else -> IMAGE_FILE
+        }
+    }
+
     fun isNameTaken(sceneDir: File, type: String, name: String, excludeId: String? = null): Boolean {
         val dirs = typeDir(sceneDir, type).listFiles { f -> f.isDirectory } ?: return false
         return dirs.any { dir ->
@@ -94,8 +109,8 @@ object SceneAssetManager {
             SceneAsset(
                 id = obj.optString("id", dir.name),
                 name = obj.optString("name", dir.name),
-                imagePath = listOf(IMAGE_FILE, FONT_FILE).map { File(dir, it) }
-                    .firstOrNull { it.exists() && it.length() > 0 }?.absolutePath,
+                imagePath = dir.listFiles { f -> f.isFile && f.name != ASSET_META && f.length() > 0 }
+                    ?.firstOrNull()?.absolutePath,
                 createdAt = obj.optLong("createdAt", dir.lastModified())
             )
         }.sortedByDescending { it.createdAt }
@@ -115,7 +130,7 @@ object SceneAssetManager {
                 return false
             }
             input.use { src ->
-                FileOutputStream(File(dir, if (type == TYPE_FONTS) FONT_FILE else IMAGE_FILE)).use { out -> src.copyTo(out) }
+                FileOutputStream(File(dir, fileNameFor(context, type, imageUri))).use { out -> src.copyTo(out) }
             }
             writeMeta(dir, JSONObject().apply {
                 put("id", UUID.randomUUID().toString())

@@ -87,7 +87,7 @@ fun FontRow(
             modifier = Modifier.weight(1f)
         )
 
-        ItemActionsButton { action -> onAction(action) }
+        ItemActionsButton(showOptions = false) { action -> onAction(action) }
     }
 }
 
