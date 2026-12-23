@@ -428,7 +428,7 @@ fun SceneEditor(
                     ) {
                         items(assets, key = { it.id }) { asset ->
                             MediaRow(
-                                icon = if (isVideo) "▶" else "♪",
+                                isVideo = isVideo,
                                 name = asset.name,
                                 onPreview = { mediaToPreview = asset },
                                 onAction = { action -> onAssetAction(asset, action) }
