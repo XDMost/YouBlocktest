@@ -20,9 +20,11 @@ object SceneAssetManager {
     private const val ASSETS_DIR = "assets"
     private const val ASSET_META = "asset.json"
     private const val IMAGE_FILE = "image.png"
+    private const val FONT_FILE = "font.ttf"
 
     const val TYPE_OBJECTS = "objects"
     const val TYPE_SPRITES = "sprites"
+    const val TYPE_FONTS = "fonts"
 
     private fun typeDir(sceneDir: File, type: String): File =
         File(File(sceneDir, ASSETS_DIR), type)
@@ -89,11 +91,11 @@ object SceneAssetManager {
         val dirs = typeDir(sceneDir, type).listFiles { f -> f.isDirectory } ?: return emptyList()
         return dirs.mapNotNull { dir ->
             val obj = readMeta(dir) ?: return@mapNotNull null
-            val image = File(dir, IMAGE_FILE)
             SceneAsset(
                 id = obj.optString("id", dir.name),
                 name = obj.optString("name", dir.name),
-                imagePath = if (image.exists() && image.length() > 0) image.absolutePath else null,
+                imagePath = listOf(IMAGE_FILE, FONT_FILE).map { File(dir, it) }
+                    .firstOrNull { it.exists() && it.length() > 0 }?.absolutePath,
                 createdAt = obj.optLong("createdAt", dir.lastModified())
             )
         }.sortedByDescending { it.createdAt }
@@ -113,7 +115,7 @@ object SceneAssetManager {
                 return false
             }
             input.use { src ->
-                FileOutputStream(File(dir, IMAGE_FILE)).use { out -> src.copyTo(out) }
+                FileOutputStream(File(dir, if (type == TYPE_FONTS) FONT_FILE else IMAGE_FILE)).use { out -> src.copyTo(out) }
             }
             writeMeta(dir, JSONObject().apply {
                 put("id", UUID.randomUUID().toString())

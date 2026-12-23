@@ -79,17 +79,22 @@ fun SceneEditor(
     var pendingImage by remember { mutableStateOf<Uri?>(null) }
     var assetToRename by remember { mutableStateOf<SceneAsset?>(null) }
     var assetToDelete by remember { mutableStateOf<SceneAsset?>(null) }
+    var fontToPreview by remember { mutableStateOf<SceneAsset?>(null) }
 
     val sceneDir = remember(project.id, scene.id) { ProjectManager.getSceneDir(project.id, scene.id) }
     val assetType: String? = when (activeTab) {
         "objects" -> SceneAssetManager.TYPE_OBJECTS
         "sprites" -> SceneAssetManager.TYPE_SPRITES
+        "fonts" -> SceneAssetManager.TYPE_FONTS
         else -> null
     }
 
     BackHandler { onBack() }
 
     val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) pendingImage = uri
+    }
+    val pickFont = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) pendingImage = uri
     }
 
@@ -114,7 +119,7 @@ fun SceneEditor(
 
     val onPlus: () -> Unit = {
         if (assetType != null && sceneDir != null) {
-            pickImage.launch("image/*")
+            if (assetType == SceneAssetManager.TYPE_FONTS) pickFont.launch("*/*") else pickImage.launch("image/*")
         } else {
             Toast.makeText(context, LanguageManager.get("soon"), Toast.LENGTH_SHORT).show()
         }
@@ -154,7 +159,11 @@ fun SceneEditor(
         NameInputDialog(
             isTaken = { n -> dir != null && type != null && SceneAssetManager.isNameTaken(dir, type, n) },
             title = LanguageManager.get(
-                if (type == SceneAssetManager.TYPE_SPRITES) "new_sprite_title" else "new_object_title"
+                when (type) {
+                    SceneAssetManager.TYPE_SPRITES -> "new_sprite_title"
+                    SceneAssetManager.TYPE_FONTS -> "new_font_title"
+                    else -> "new_object_title"
+                }
             ),
             initialName = "",
             onDismiss = { pendingImage = null },
@@ -226,6 +235,14 @@ fun SceneEditor(
                     }
                 }
             }
+        )
+    }
+
+    fontToPreview?.let { f ->
+        FontPreviewDialog(
+            name = f.name,
+            fontPath = f.imagePath,
+            onDismiss = { fontToPreview = null }
         )
     }
 
@@ -348,7 +365,11 @@ fun SceneEditor(
                 assets.isEmpty() -> {
                     Text(
                         text = LanguageManager.get(
-                            if (assetType == SceneAssetManager.TYPE_SPRITES) "no_sprites" else "no_objects"
+                            when (assetType) {
+                                SceneAssetManager.TYPE_SPRITES -> "no_sprites"
+                                SceneAssetManager.TYPE_FONTS -> "no_fonts"
+                                else -> "no_objects"
+                            }
                         ),
                         color = textSecondary,
                         fontSize = 16.sp,
@@ -356,6 +377,21 @@ fun SceneEditor(
                         textAlign = TextAlign.Center,
                         modifier = Modifier.padding(horizontal = 32.dp)
                     )
+                }
+                assetType == SceneAssetManager.TYPE_FONTS -> {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(assets, key = { it.id }) { asset ->
+                            FontRow(
+                                asset = asset,
+                                onPreview = { fontToPreview = asset },
+                                onAction = { action -> onAssetAction(asset, action) }
+                            )
+                        }
+                    }
                 }
                 else -> {
                     LazyVerticalGrid(
