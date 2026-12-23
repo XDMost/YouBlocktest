@@ -93,7 +93,7 @@ class YouBlockGame(
         val textures: Array<Texture?>,
         val widths: FloatArray,
         val heights: FloatArray,
-        val decals: Array<Decal?>,
+        val decals: List<Decal>,
         val background: Color,
         val title: String,
         val order: IntArray
@@ -108,6 +108,7 @@ class YouBlockGame(
         shapes = ShapeRenderer()
         layout = GlyphLayout()
         font = createFont()
+        Gdx.gl.glDisable(GL20.GL_DEPTH_TEST)
         camera = PerspectiveCamera(FOV_DEG, LANDSCAPE_W, LANDSCAPE_H)
         decalBatch = DecalBatch(CameraGroupStrategy(camera))
         viewport = FitViewport(LANDSCAPE_W, LANDSCAPE_H, camera)
@@ -137,7 +138,7 @@ class YouBlockGame(
         val r = current
         val bg = r?.background ?: DEFAULT_BACKGROUND
         Gdx.gl.glClearColor(bg.r, bg.g, bg.b, 1f)
-        Gdx.gl.glClear(GL20.GL_COLOR_BUFFER_BIT)
+        Gdx.gl.glClear(GL20.GL_COLOR_BUFFER_BIT or GL20.GL_DEPTH_BUFFER_BIT)
         Gdx.gl.glEnable(GL20.GL_BLEND)
         Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA)
 
@@ -267,7 +268,7 @@ class YouBlockGame(
 
     private fun drawWorld(r: SceneRender) {
         camera.update()
-        for (d in r.decals) if (d != null) decalBatch.add(d)
+        for (d in r.decals) decalBatch.add(d)
         decalBatch.flush()
     }
 
@@ -426,7 +427,7 @@ class YouBlockGame(
         val textures = arrayOfNulls<Texture>(count)
         val widths = FloatArray(count)
         val heights = FloatArray(count)
-        val decals = arrayOfNulls<Decal>(count)
+        val decals = ArrayList<Pair<Float, Decal>>(count)
 
         scene.objects.forEachIndexed { i, obj ->
             val tex = obj.image?.let { loadTexture(it) }
@@ -435,10 +436,11 @@ class YouBlockGame(
                 val k = BASE_OBJECT_SIZE / maxOf(tex.width, tex.height)
                 widths[i] = tex.width * k * obj.scale
                 heights[i] = tex.height * k * obj.scale
-                decals[i] = Decal.newDecal(
+                val decal = Decal.newDecal(
                     widths[i], heights[i], TextureRegion(tex),
                     GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA
                 ).also { it.setPosition(obj.x, obj.y, obj.z) }
+                decals.add(obj.z to decal)
             }
         }
 
@@ -446,7 +448,7 @@ class YouBlockGame(
         val order = (0 until count).sortedByDescending { scene.objects[it].z }.toIntArray()
         val background = parseColor(scene.background) ?: DEFAULT_BACKGROUND
         return SceneRender(
-            scene, textures, widths, heights, decals, background,
+            scene, textures, widths, heights, decals.sortedBy { it.first }.map { it.second }, background,
             "${scene.projectName} / ${scene.sceneName}",
             order
         )
