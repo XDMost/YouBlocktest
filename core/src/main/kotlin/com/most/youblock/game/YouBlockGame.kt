@@ -28,7 +28,8 @@ import kotlin.math.abs
  */
 class YouBlockGame(
     private val scenes: List<LoadedScene>,
-    private val onExit: () -> Unit = { Gdx.app.exit() }
+    private val onExit: () -> Unit = { Gdx.app.exit() },
+    private val externalMenu: Boolean = false
 ) : ApplicationAdapter() {
 
     companion object {
@@ -109,8 +110,15 @@ class YouBlockGame(
     }
 
     override fun render() {
-        updateMenuAnimation()
-        val uiHandled = handleUi()
+        val uiHandled: Boolean
+        if (externalMenu) {
+            // Меню нарисовано на Canvas; игра берёт только состояние координат
+            showCoords = GameMenuBridge.showCoords
+            uiHandled = false
+        } else {
+            updateMenuAnimation()
+            uiHandled = handleUi()
+        }
         if (!uiHandled) handleSceneSwitch()
 
         val r = current
@@ -295,12 +303,14 @@ class YouBlockGame(
         shapes.projectionMatrix = uiCamera.combined
         shapes.begin(ShapeRenderer.ShapeType.Filled)
 
-        if (menuAnim > 0.001f) drawPanel()
-        for (i in 1..2) {
-            val s = itemScale(i)
-            if (s > 0.001f) drawSubItem(i, s)
+        if (!externalMenu) {
+            if (menuAnim > 0.001f) drawPanel()
+            for (i in 1..2) {
+                val s = itemScale(i)
+                if (s > 0.001f) drawSubItem(i, s)
+            }
+            drawMainButton()
         }
-        drawMainButton()
 
         shapes.end()
 
