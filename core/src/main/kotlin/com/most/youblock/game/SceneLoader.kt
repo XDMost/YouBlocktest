@@ -12,7 +12,8 @@ data class SceneObject(
     val image: FileHandle?,
     val x: Float = 0f,
     val y: Float = 0f,
-    val scale: Float = 1f
+    val scale: Float = 1f,
+    val z: Float = 0f
 )
 
 /** Сцена, готовая к показу. background — цвет фона в виде #RRGGBB (необязательно). */
@@ -82,7 +83,8 @@ object SceneLoader {
                     image = dir.child("image.png").takeIf { it.exists() },
                     x = json?.getFloat("x", 0f) ?: 0f,
                     y = json?.getFloat("y", 0f) ?: 0f,
-                    scale = json?.getFloat("scale", 1f) ?: 1f
+                    scale = json?.getFloat("scale", 1f) ?: 1f,
+                    z = json?.getFloat("z", 0f) ?: 0f
                 )
             }
     }

@@ -5,6 +5,11 @@ import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.Input
 import com.badlogic.gdx.files.FileHandle
 import com.badlogic.gdx.graphics.Color
+import com.badlogic.gdx.graphics.PerspectiveCamera
+import com.badlogic.gdx.graphics.g2d.TextureRegion
+import com.badlogic.gdx.graphics.g3d.decals.CameraGroupStrategy
+import com.badlogic.gdx.graphics.g3d.decals.Decal
+import com.badlogic.gdx.graphics.g3d.decals.DecalBatch
 import com.badlogic.gdx.graphics.GL20
 import com.badlogic.gdx.graphics.OrthographicCamera
 import com.badlogic.gdx.graphics.Pixmap
@@ -37,7 +42,12 @@ class YouBlockGame(
         private const val LANDSCAPE_H = 720f
         private const val PORTRAIT_W = 720f
         private const val PORTRAIT_H = 1280f
+        // Расстояние до экрана для перспективы: z = 0 — обычный размер,
+        // z больше 0 — дальше (меньше и темнее), z меньше 0 — ближе (крупнее)
+        private const val FOCAL = 1000f
         private const val MAX_TEXTURE_SIDE = 1024
+        /** Угол обзора, при котором на плоскости z=0 видна высота мира в точности. */
+        private const val FOV_DEG = 53.1301f
         private const val BASE_OBJECT_SIZE = 300f
         private const val CYRILLIC =
             "АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯабвгдеёжзийклмнопрстуфхцчшщъыьэюя"
@@ -62,7 +72,8 @@ class YouBlockGame(
     private lateinit var shapes: ShapeRenderer
     private lateinit var font: BitmapFont
     private lateinit var layout: GlyphLayout
-    private lateinit var camera: OrthographicCamera
+    private lateinit var camera: PerspectiveCamera
+    private lateinit var decalBatch: DecalBatch
     private lateinit var viewport: FitViewport
     private lateinit var uiCamera: OrthographicCamera
     private lateinit var uiViewport: FitViewport
@@ -82,8 +93,10 @@ class YouBlockGame(
         val textures: Array<Texture?>,
         val widths: FloatArray,
         val heights: FloatArray,
+        val decals: Array<Decal?>,
         val background: Color,
-        val title: String
+        val title: String,
+        val order: IntArray
     ) {
         fun dispose() {
             for (t in textures) t?.dispose()
@@ -95,7 +108,8 @@ class YouBlockGame(
         shapes = ShapeRenderer()
         layout = GlyphLayout()
         font = createFont()
-        camera = OrthographicCamera()
+        camera = PerspectiveCamera(FOV_DEG, LANDSCAPE_W, LANDSCAPE_H)
+        decalBatch = DecalBatch(CameraGroupStrategy(camera))
         viewport = FitViewport(LANDSCAPE_W, LANDSCAPE_H, camera)
         uiCamera = OrthographicCamera()
         uiViewport = FitViewport(LANDSCAPE_W, LANDSCAPE_H, uiCamera)
@@ -170,7 +184,13 @@ class YouBlockGame(
         viewport.setWorldSize(worldW, worldH)
         uiViewport.setWorldSize(worldW, worldH)
         viewport.update(width, height, true)
-        camera.position.set(0f, 0f, 0f) // (0,0) сцены — центр экрана
+        val dist = worldH
+        camera.fieldOfView = FOV_DEG
+        camera.near = 1f
+        camera.far = dist * 20f
+        camera.position.set(0f, 0f, dist) // камера прямо перед сценой
+        camera.up.set(0f, 1f, 0f)
+        camera.lookAt(0f, 0f, 0f)
         camera.update()
         uiViewport.update(width, height, true)
     }
@@ -239,17 +259,16 @@ class YouBlockGame(
 
     // ---------- Отрисовка мира ----------
 
+    /** Коэффициент перспективы для глубины z. */
+    private fun projection(z: Float): Float {
+        val depth = maxOf(z, -FOCAL * 0.8f)
+        return FOCAL / (FOCAL + depth)
+    }
+
     private fun drawWorld(r: SceneRender) {
-        batch.projectionMatrix = camera.combined
-        batch.begin()
-        for (i in r.scene.objects.indices) {
-            val tex = r.textures[i] ?: continue
-            val obj = r.scene.objects[i]
-            val w = r.widths[i]
-            val h = r.heights[i]
-            batch.draw(tex, obj.x - w / 2f, obj.y - h / 2f, w, h)
-        }
-        batch.end()
+        camera.update()
+        for (d in r.decals) if (d != null) decalBatch.add(d)
+        decalBatch.flush()
     }
 
     private fun drawCoords() {
@@ -407,6 +426,7 @@ class YouBlockGame(
         val textures = arrayOfNulls<Texture>(count)
         val widths = FloatArray(count)
         val heights = FloatArray(count)
+        val decals = arrayOfNulls<Decal>(count)
 
         scene.objects.forEachIndexed { i, obj ->
             val tex = obj.image?.let { loadTexture(it) }
@@ -415,13 +435,20 @@ class YouBlockGame(
                 val k = BASE_OBJECT_SIZE / maxOf(tex.width, tex.height)
                 widths[i] = tex.width * k * obj.scale
                 heights[i] = tex.height * k * obj.scale
+                decals[i] = Decal.newDecal(
+                    widths[i], heights[i], TextureRegion(tex),
+                    GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA
+                ).also { it.setPosition(obj.x, obj.y, obj.z) }
             }
         }
 
+        // Сортировка по глубине: сначала дальние, потом ближние
+        val order = (0 until count).sortedByDescending { scene.objects[it].z }.toIntArray()
         val background = parseColor(scene.background) ?: DEFAULT_BACKGROUND
         return SceneRender(
-            scene, textures, widths, heights, background,
-            "${scene.projectName} / ${scene.sceneName}"
+            scene, textures, widths, heights, decals, background,
+            "${scene.projectName} / ${scene.sceneName}",
+            order
         )
     }
 
@@ -480,6 +507,7 @@ class YouBlockGame(
     override fun dispose() {
         current?.dispose()
         if (::batch.isInitialized) batch.dispose()
+        if (::decalBatch.isInitialized) decalBatch.dispose()
         if (::shapes.isInitialized) shapes.dispose()
         if (::font.isInitialized) font.dispose()
     }
