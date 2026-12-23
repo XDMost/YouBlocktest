@@ -19,9 +19,9 @@ import com.badlogic.gdx.utils.viewport.FitViewport
 
 /**
  * Показ сцен.
- * Координаты: (0,0) — центр экрана. Интерфейс рисуется в координатах 1280x720.
- * Меню: кнопка справа сверху открывает панель снизу с двумя кнопками:
- * «Показать координаты» (оси через (0,0) с делениями каждые 100) и «Выход обратно».
+ * Координаты: (0,0) — центр экрана.
+ * Вертикальные проекты показываются в мире 720x1280, горизонтальные — 1280x720.
+ * Меню: круглая кнопка справа сверху. Открывает панель: закрыть меню, показать координаты, выход.
  * Переключение сцен: стрелки на ПК, касание левой или правой трети экрана на телефоне.
  */
 class YouBlockGame(
@@ -30,32 +30,25 @@ class YouBlockGame(
 ) : ApplicationAdapter() {
 
     companion object {
-        private const val REF_WIDTH = 1280f
-        private const val REF_HEIGHT = 720f
+        private const val LANDSCAPE_W = 1280f
+        private const val LANDSCAPE_H = 720f
+        private const val PORTRAIT_W = 720f
+        private const val PORTRAIT_H = 1280f
         private const val MAX_TEXTURE_SIDE = 1024
         private const val BASE_OBJECT_SIZE = 300f
         private const val CYRILLIC =
             "АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯабвгдеёжзийклмнопрстуфхцчшщъыьэюя"
 
-        private val DEFAULT_BACKGROUND = Color(0.22f, 0.30f, 0.38f, 1f)
-        private val PANEL = Color(0f, 0f, 0f, 0.55f)
-        private val BUTTON = Color(0.18f, 0.18f, 0.18f, 1f)
-        private val ICON = Color(0.89f, 0.90f, 0.87f, 1f)
+        private val DEFAULT_BACKGROUND = Color(0f, 0f, 0f, 1f)
+        private val BUTTON = Color(0.196f, 0.227f, 0.286f, 1f)
+        private val PANEL = Color(0.145f, 0.176f, 0.231f, 1f)
+        private val RED = Color(0.580f, 0.145f, 0.157f, 1f)
+        private val WHITE = Color(0.97f, 0.97f, 0.97f, 1f)
 
-        private const val MENU_X = REF_WIDTH - 76f
-        private const val MENU_Y = REF_HEIGHT - 76f
-        private const val MENU_SIZE = 56f
-        private const val BTN_Y = 40f
-        private const val BTN_W = 360f
-        private const val BTN_H = 64f
-        private const val COORDS_X = REF_WIDTH / 2f - BTN_W - 10f
-        private const val EXIT_X = REF_WIDTH / 2f + 10f
-        private const val PANEL_H = 124f
-
-        private val TICK_X = (-6..6).filter { it != 0 }.map { it * 100 }
-        private val TICK_Y = (-3..3).filter { it != 0 }.map { it * 100 }
-        private val TICK_LABELS_X = TICK_X.map { it.toString() }
-        private val TICK_LABELS_Y = TICK_Y.map { it.toString() }
+        private const val BTN_R = 28f
+        private const val MENU_MARGIN = 48f
+        private const val PANEL_W = 80f
+        private const val GAP = 96f
     }
 
     private lateinit var batch: SpriteBatch
@@ -68,6 +61,8 @@ class YouBlockGame(
     private lateinit var uiViewport: FitViewport
     private val touch = Vector3()
 
+    private var worldW = LANDSCAPE_W
+    private var worldH = LANDSCAPE_H
     private var index = 0
     private var current: SceneRender? = null
     private var menuOpen = false
@@ -93,17 +88,17 @@ class YouBlockGame(
         layout = GlyphLayout()
         font = createFont()
         camera = OrthographicCamera()
-        viewport = FitViewport(REF_WIDTH, REF_HEIGHT, camera)
+        viewport = FitViewport(LANDSCAPE_W, LANDSCAPE_H, camera)
         uiCamera = OrthographicCamera()
-        uiViewport = FitViewport(REF_WIDTH, REF_HEIGHT, uiCamera)
-        if (scenes.isNotEmpty()) current = prepare(scenes[index])
+        uiViewport = FitViewport(LANDSCAPE_W, LANDSCAPE_H, uiCamera)
+        if (scenes.isNotEmpty()) {
+            applyWorld(scenes[index].isVertical)
+            current = prepare(scenes[index])
+        }
     }
 
     override fun resize(width: Int, height: Int) {
-        viewport.update(width, height, true)
-        camera.position.set(0f, 0f, 0f) // (0,0) сцены — центр экрана
-        camera.update()
-        uiViewport.update(width, height, true)
+        resizeViews(width, height)
     }
 
     override fun render() {
@@ -127,6 +122,28 @@ class YouBlockGame(
         drawUi(r?.title ?: "Сцены не найдены")
     }
 
+    // ---------- Размер мира и вьюпорты ----------
+
+    private fun applyWorld(vertical: Boolean) {
+        val w = if (vertical) PORTRAIT_W else LANDSCAPE_W
+        val h = if (vertical) PORTRAIT_H else LANDSCAPE_H
+        if (w == worldW && h == worldH) return
+        worldW = w
+        worldH = h
+        viewport.setWorldSize(w, h)
+        uiViewport.setWorldSize(w, h)
+        resizeViews(Gdx.graphics.width, Gdx.graphics.height)
+    }
+
+    private fun resizeViews(width: Int, height: Int) {
+        viewport.update(width, height, true)
+        camera.position.set(0f, 0f, 0f) // (0,0) сцены — центр экрана
+        camera.update()
+        uiViewport.update(width, height, true)
+    }
+
+    // ---------- Ввод ----------
+
     /** Возвращает true, если касание пришлось на меню. */
     private fun handleUi(): Boolean {
         if (!Gdx.input.justTouched()) return false
@@ -134,26 +151,30 @@ class YouBlockGame(
         uiViewport.unproject(touch)
         val tx = touch.x
         val ty = touch.y
+        val cx = menuCenterX()
 
-        if (inside(tx, ty, MENU_X, MENU_Y, MENU_SIZE, MENU_SIZE)) {
-            menuOpen = !menuOpen
-            return true
+        if (!menuOpen) {
+            if (inCircle(tx, ty, cx, menuCenterY(), BTN_R + 6f)) {
+                menuOpen = true
+                return true
+            }
+            return false
         }
-        if (!menuOpen) return false
 
         when {
-            inside(tx, ty, COORDS_X, BTN_Y, BTN_W, BTN_H) -> {
-                showCoords = !showCoords
-                menuOpen = false
-            }
-            inside(tx, ty, EXIT_X, BTN_Y, BTN_W, BTN_H) -> onExit()
-            else -> menuOpen = false
+            inCircle(tx, ty, cx, panelY(0), BTN_R + 6f) -> menuOpen = false          // закрыть меню
+            inCircle(tx, ty, cx, panelY(1), BTN_R + 6f) -> showCoords = !showCoords  // координаты
+            inCircle(tx, ty, cx, panelY(2), BTN_R + 6f) -> onExit()                  // выход
+            else -> menuOpen = false                                                 // мимо панели
         }
         return true
     }
 
-    private fun inside(px: Float, py: Float, x: Float, y: Float, w: Float, h: Float): Boolean =
-        px >= x && px <= x + w && py >= y && py <= y + h
+    private fun inCircle(px: Float, py: Float, cx: Float, cy: Float, r: Float): Boolean {
+        val dx = px - cx
+        val dy = py - cy
+        return dx * dx + dy * dy <= r * r
+    }
 
     private fun handleSceneSwitch() {
         if (scenes.size < 2) return
@@ -172,9 +193,18 @@ class YouBlockGame(
 
     private fun step(direction: Int) {
         index = (index + direction + scenes.size) % scenes.size
+        applyWorld(scenes[index].isVertical)
         current?.dispose()
         current = prepare(scenes[index])
     }
+
+    // ---------- Расположение меню (в координатах мира UI) ----------
+
+    private fun menuCenterX() = worldW - MENU_MARGIN
+    private fun menuCenterY() = worldH - MENU_MARGIN
+    private fun panelY(i: Int) = menuCenterY() - i * GAP
+
+    // ---------- Отрисовка ----------
 
     private fun drawWorld(r: SceneRender) {
         batch.projectionMatrix = camera.combined
@@ -194,55 +224,93 @@ class YouBlockGame(
     }
 
     private fun drawCoords() {
+        val hw = worldW / 2f
+        val hh = worldH / 2f
         shapes.projectionMatrix = camera.combined
         shapes.begin(ShapeRenderer.ShapeType.Line)
         shapes.color = Color(1f, 1f, 1f, 0.6f)
-        shapes.line(-REF_WIDTH / 2f, 0f, REF_WIDTH / 2f, 0f)
-        shapes.line(0f, -REF_HEIGHT / 2f, 0f, REF_HEIGHT / 2f)
-        for (x in TICK_X) shapes.line(x.toFloat(), -6f, x.toFloat(), 6f)
-        for (y in TICK_Y) shapes.line(-6f, y.toFloat(), 6f, y.toFloat())
+        shapes.line(-hw, 0f, hw, 0f)
+        shapes.line(0f, -hh, 0f, hh)
+        var x = 100f
+        while (x <= hw) {
+            shapes.line(x, -6f, x, 6f)
+            shapes.line(-x, -6f, -x, 6f)
+            x += 100f
+        }
+        var y = 100f
+        while (y <= hh) {
+            shapes.line(-6f, y, 6f, y)
+            shapes.line(-6f, -y, 6f, -y)
+            y += 100f
+        }
         shapes.end()
 
         batch.projectionMatrix = camera.combined
         batch.begin()
         font.data.setScale(0.5f)
-        for (i in TICK_X.indices) font.draw(batch, TICK_LABELS_X[i], TICK_X[i] - 10f, -10f)
-        for (i in TICK_Y.indices) font.draw(batch, TICK_LABELS_Y[i], 8f, TICK_Y[i] + 6f)
+        x = 100f
+        while (x <= hw) {
+            font.draw(batch, "${x.toInt()}", x - 10f, -10f)
+            font.draw(batch, "${-x.toInt()}", -x - 10f, -10f)
+            x += 100f
+        }
+        y = 100f
+        while (y <= hh) {
+            font.draw(batch, "${y.toInt()}", 8f, y + 6f)
+            font.draw(batch, "${-y.toInt()}", 8f, -y + 6f)
+            y += 100f
+        }
         font.data.setScale(1f)
         batch.end()
     }
 
     private fun drawUi(title: String) {
+        val cx = menuCenterX()
         shapes.projectionMatrix = uiCamera.combined
         shapes.begin(ShapeRenderer.ShapeType.Filled)
-        shapes.color = BUTTON
-        shapes.rect(MENU_X, MENU_Y, MENU_SIZE, MENU_SIZE)
-        shapes.color = ICON
-        for (k in 0..2) shapes.rect(MENU_X + 10f, MENU_Y + 14f + k * 10f, 36f, 4f)
-        if (menuOpen) {
-            shapes.color = PANEL
-            shapes.rect(0f, 0f, REF_WIDTH, PANEL_H)
+
+        if (!menuOpen) {
             shapes.color = BUTTON
-            shapes.rect(COORDS_X, BTN_Y, BTN_W, BTN_H)
-            shapes.rect(EXIT_X, BTN_Y, BTN_W, BTN_H)
+            shapes.circle(cx, menuCenterY(), BTN_R)
+            shapes.color = WHITE
+            for (k in 0..2) shapes.rect(cx - 14f, menuCenterY() - 10f + k * 10f, 28f, 3f)
+        } else {
+            shapes.color = PANEL
+            shapes.rect(cx - PANEL_W / 2f, panelY(2) - 40f, PANEL_W, (menuCenterY() + 40f) - (panelY(2) - 40f))
+            shapes.color = BUTTON
+            shapes.circle(cx, panelY(0), BTN_R)
+            shapes.circle(cx, panelY(1), BTN_R)
+            shapes.color = RED
+            shapes.circle(cx, panelY(2), BTN_R)
+
+            // Крестик «закрыть»
+            drawX(cx, panelY(0), 12f, WHITE)
+
+            // Квадрат «координаты»: заполненный, когда координаты включены
+            val sy = panelY(1)
+            shapes.color = WHITE
+            shapes.rect(cx - 13f, sy - 13f, 26f, 26f)
+            shapes.color = if (showCoords) WHITE else BUTTON
+            shapes.rect(cx - 9f, sy - 9f, 18f, 18f)
+
+            // Крестик «выход»
+            drawX(cx, panelY(2), 12f, WHITE)
         }
         shapes.end()
 
         batch.projectionMatrix = uiCamera.combined
         batch.begin()
-        font.draw(batch, title, 20f, REF_HEIGHT - 20f)
-        if (menuOpen) {
-            val label = if (showCoords) "Скрыть координаты" else "Показать координаты"
-            drawCentered(label, COORDS_X + BTN_W / 2f, BTN_Y + BTN_H / 2f)
-            drawCentered("Выход обратно", EXIT_X + BTN_W / 2f, BTN_Y + BTN_H / 2f)
-        }
+        font.draw(batch, title, 20f, worldH - 20f)
         batch.end()
     }
 
-    private fun drawCentered(text: String, cx: Float, cy: Float) {
-        layout.setText(font, text)
-        font.draw(batch, layout, cx - layout.width / 2f, cy + layout.height / 2f)
+    private fun drawX(cx: Float, cy: Float, half: Float, c: Color) {
+        shapes.color = c
+        shapes.rectLine(cx - half, cy - half, cx + half, cy + half, 4f)
+        shapes.rectLine(cx - half, cy + half, cx + half, cy - half, 4f)
     }
+
+    // ---------- Подготовка сцен ----------
 
     private fun prepare(scene: LoadedScene): SceneRender {
         val count = scene.objects.size

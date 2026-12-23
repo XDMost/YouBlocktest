@@ -1,5 +1,6 @@
 package com.most.youblock
 
+import android.content.pm.ActivityInfo
 import android.os.Bundle
 import com.badlogic.gdx.backends.android.AndroidApplication
 import com.badlogic.gdx.backends.android.AndroidApplicationConfiguration
@@ -9,7 +10,8 @@ import com.most.youblock.game.YouBlockGame
 import java.io.File
 
 /**
- * Запускает игру libGDX для одной сцены. Путь к папке сцены передаётся через EXTRA_SCENE_DIR.
+ * Запускает игру для одной сцены.
+ * Ориентация берётся из проекта: вертикальный — портрет, горизонтальный — альбом.
  */
 class GameActivity : AndroidApplication() {
 
@@ -18,7 +20,12 @@ class GameActivity : AndroidApplication() {
 
         val scene = intent.getStringExtra(EXTRA_SCENE_DIR)
             ?.let { SceneLoader.loadScene(FileHandle(File(it))) }
-        val scenes = listOfNotNull(scene)
+
+        requestedOrientation = if (scene?.isVertical == true) {
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        }
 
         val config = AndroidApplicationConfiguration().apply {
             useAccelerometer = false
@@ -26,7 +33,7 @@ class GameActivity : AndroidApplication() {
             useImmersiveMode = true
         }
 
-        initialize(YouBlockGame(scenes) { finish() }, config)
+        initialize(YouBlockGame(listOfNotNull(scene)) { finish() }, config)
     }
 
     companion object {

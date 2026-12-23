@@ -20,7 +20,8 @@ data class LoadedScene(
     val projectName: String,
     val sceneName: String,
     val objects: List<SceneObject>,
-    val background: String? = null
+    val background: String? = null,
+    val isVertical: Boolean = true
 )
 
 /**
@@ -61,7 +62,8 @@ object SceneLoader {
             val projectJson = if (projectMeta.exists()) reader.parse(projectMeta) else null
             val projectName = projectJson?.getString("name", projectDir.name()) ?: projectDir.name()
 
-            LoadedScene(projectName, sceneName, loadObjects(sceneDir), background)
+            val isVertical = projectJson?.getBoolean("isVertical", true) ?: true
+            LoadedScene(projectName, sceneName, loadObjects(sceneDir), background, isVertical)
         } catch (e: Exception) {
             null
         }
