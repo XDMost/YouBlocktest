@@ -9,6 +9,7 @@ import com.badlogic.gdx.graphics.g3d.Environment
 import com.badlogic.gdx.graphics.VertexAttributes
 import com.badlogic.gdx.graphics.g3d.Material
 import com.badlogic.gdx.graphics.g3d.Model
+import com.badlogic.gdx.graphics.g3d.utils.MeshPartBuilder
 import com.badlogic.gdx.graphics.g3d.utils.ModelBuilder
 import com.badlogic.gdx.graphics.g3d.ModelBatch
 import com.badlogic.gdx.graphics.g3d.ModelInstance
@@ -534,8 +535,63 @@ class YouBlockGame(
             val tmp = Gdx.files.local("cache/${file.name()}")
             tmp.parent().mkdirs()
             tmp.writeString(lines.joinToString("\n"), false)
-            ObjLoader().loadModel(tmp)
+            try {
+                ObjLoader().loadModel(tmp)
+            } catch (second: Exception) {
+                loadObjManual(file)
+            }
         }
+    }
+
+    /** Свой разбор OBJ: f v, v/vt, v//vn, v/vt/vn, отрицательные индексы; неверные грани пропускаются. */
+    private fun loadObjManual(file: FileHandle): Model {
+        val positions = ArrayList<FloatArray>()
+        val normals = ArrayList<FloatArray>()
+        val uvs = ArrayList<FloatArray>()
+        val mb = ModelBuilder()
+        mb.begin()
+        val part = mb.part(
+            "mesh", GL20.GL_TRIANGLES,
+            (VertexAttributes.Usage.Position or VertexAttributes.Usage.Normal or VertexAttributes.Usage.TextureCoordinates).toLong(),
+            Material(ColorAttribute.createDiffuse(Color.WHITE))
+        )
+
+        fun resolve(token: String, size: Int): Int? {
+            if (token.isEmpty()) return null
+            val n = token.toIntOrNull() ?: return null
+            val idx = if (n < 0) size + n else n - 1
+            return if (idx in 0 until size) idx else null
+        }
+
+        for (raw in file.readString().lineSequence()) {
+            val parts = raw.trim().split(Regex("\\s+"))
+            when (parts.firstOrNull()) {
+                "v" -> if (parts.size >= 4) {
+                    positions.add(floatArrayOf(parts[1].toFloat(), parts[2].toFloat(), parts[3].toFloat()))
+                }
+                "vn" -> if (parts.size >= 4) {
+                    normals.add(floatArrayOf(parts[1].toFloat(), parts[2].toFloat(), parts[3].toFloat()))
+                }
+                "vt" -> if (parts.size >= 3) {
+                    uvs.add(floatArrayOf(parts[1].toFloat(), parts[2].toFloat()))
+                }
+                "f" -> {
+                    val verts = parts.drop(1).mapNotNull { token ->
+                        val f = token.split("/")
+                        val p = resolve(f[0], positions.size) ?: return@mapNotNull null
+                        val t = f.getOrNull(1)?.let { resolve(it, uvs.size) }
+                        val n = f.getOrNull(2)?.let { resolve(it, normals.size) }
+                        MeshPartBuilder.VertexInfo().apply {
+                            setPos(positions[p][0], positions[p][1], positions[p][2])
+                            if (n != null) setNor(normals[n][0], normals[n][1], normals[n][2]) else setNor(0f, 0f, 1f)
+                            if (t != null) setUV(uvs[t][0], uvs[t][1])
+                        }
+                    }
+                    for (k in 1 until verts.size - 1) part.triangle(verts[0], verts[k], verts[k + 1])
+                }
+            }
+        }
+        return mb.end()
     }
 
     private fun loadTexture(file: FileHandle): Texture? {
