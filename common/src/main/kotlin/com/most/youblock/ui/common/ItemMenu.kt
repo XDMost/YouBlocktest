@@ -152,6 +152,8 @@ fun DeleteItemDialog(
     name: String,
     warning: String? = null,
     confirmEnabled: Boolean = true,
+    extraText: String? = null,
+    onExtra: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit
 ) {
@@ -178,6 +180,11 @@ fun DeleteItemDialog(
                 if (warning != null) {
                     Spacer(modifier = Modifier.height(10.dp))
                     Text(warning, color = danger, fontSize = 14.sp, fontFamily = buttonFont)
+                }
+                if (extraText != null && onExtra != null) {
+                    TextButton(onClick = onExtra) {
+                        Text(extraText, color = textPrimary, fontFamily = buttonFont)
+                    }
                 }
             }
         },

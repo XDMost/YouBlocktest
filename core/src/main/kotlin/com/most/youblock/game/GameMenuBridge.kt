@@ -4,4 +4,7 @@ package com.most.youblock.game
 object GameMenuBridge {
     @Volatile
     var showCoords: Boolean = false
+
+    @Volatile
+    var showDebug: Boolean = false
 }

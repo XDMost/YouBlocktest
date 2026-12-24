@@ -105,6 +105,9 @@ class YouBlockGame(
     private var showCoords = false
     private var lastError: String? = null
     private var readyNotified = false
+    private var debugOn = false
+    private var debugLines: List<String> = emptyList()
+    private var debugLine = ""
 
     /** Подготовленная сцена: текстуры и размеры уже вычислены. */
     private class SceneRender(
@@ -153,6 +156,7 @@ class YouBlockGame(
         if (externalMenu) {
             // Меню нарисовано на Canvas; игра берёт только состояние координат
             showCoords = GameMenuBridge.showCoords
+            debugOn = GameMenuBridge.showDebug
             uiHandled = false
         } else {
             updateMenuAnimation()
@@ -297,16 +301,37 @@ class YouBlockGame(
 
     private fun drawWorld(r: SceneRender) {
         camera.update()
-        if (r.is3d) {
+        if (r.models.isNotEmpty()) {
             Gdx.gl.glEnable(GL20.GL_DEPTH_TEST)
             modelBatch.begin(camera)
             for (m in r.models) modelBatch.render(m, environment)
             modelBatch.end()
             Gdx.gl.glDisable(GL20.GL_DEPTH_TEST)
-        } else {
-            for (d in r.decals) decalBatch.add(d)
-            decalBatch.flush()
         }
+        for (d in r.decals) decalBatch.add(d)
+        decalBatch.flush()
+    }
+
+    /** Одна сцена может содержать и 2D-спрайты, и 3D-модели: собираем оба набора. */
+    private fun mergeScene(scene: LoadedScene, background: Color, title: String): SceneRender {
+        val two = prepare2d(scene, background, title)
+        val three = prepare3d(scene, background, title)
+        return SceneRender(
+            scene, two.textures + three.textures, two.decals, three.models, three.loadedModels,
+            three.models.isNotEmpty(), background, title
+        )
+    }
+
+    /** Отладка в левом верхнем углу (включается из меню). */
+    private fun drawDebug() {
+        val lines = listOf("FPS ${Gdx.graphics.framesPerSecond}") + debugLines
+        var y = worldH - 24f
+        font.data.setScale(0.6f)
+        for (line in lines) {
+            font.draw(batch, line, 24f, y)
+            y -= 26f
+        }
+        font.data.setScale(1f)
     }
 
     private fun drawCoords() {
@@ -370,7 +395,10 @@ class YouBlockGame(
         batch.projectionMatrix = uiCamera.combined
         batch.begin()
         if (current == null) font.draw(batch, title, 24f, worldH - 24f)
+        font.data.setScale(0.6f)
+        if (debugOn) drawDebug()
         lastError?.let { font.draw(batch, "3D: $it", 24f, 60f) }
+        font.data.setScale(1f)
         batch.end()
     }
 
@@ -463,7 +491,19 @@ class YouBlockGame(
     private fun prepare(scene: LoadedScene): SceneRender {
         val background = parseColor(scene.background) ?: DEFAULT_BACKGROUND
         val title = "${scene.projectName} / ${scene.sceneName}"
-        return if (scene.mode == "3d") prepare3d(scene, background, title) else prepare2d(scene, background, title)
+        val t0 = System.nanoTime()
+        val r = mergeScene(scene, background, title)
+        val ms = (System.nanoTime() - t0) / 1_000_000
+        debugLines = listOf(
+            "сцена: $title",
+            "режим: ${scene.mode}",
+            "объекты: ${scene.objects.size}",
+            "спрайты: ${r.decals.size}  модели: ${r.models.size}",
+            "загрузка: ${ms} мс  ошибки: $failedCount"
+        )
+        debugLine = "mode=${scene.mode} objs=${scene.objects.size} tex=${r.textures.size} " +
+            "decals=${r.decals.size} models=${r.models.size} load=${ms}ms"
+        return r
     }
 
     private fun prepare2d(scene: LoadedScene, background: Color, title: String): SceneRender {

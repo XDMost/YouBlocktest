@@ -96,8 +96,8 @@ object SceneLoader {
                     y = json?.getFloat("y", 0f) ?: 0f,
                     scale = json?.getFloat("scale", 1f) ?: 1f,
                     z = json?.getFloat("z", 0f) ?: 0f,
-                    modelFile = if (mode == "3d") modelFile else null,
-                    modelTexture = if (mode == "3d") modelTexture else null
+                    modelFile = modelFile,
+                    modelTexture = modelTexture
                 )
             }
     }

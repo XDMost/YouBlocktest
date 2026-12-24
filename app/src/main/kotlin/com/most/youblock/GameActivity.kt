@@ -45,7 +45,7 @@ class GameActivity : AndroidApplication() {
         }
 
         glView = initializeForView(
-            YouBlockGame(listOfNotNull(scene), { finish() }, true) {
+            YouBlockGame(listOfNotNull(scene), { runOnUiThread { finish() } }, true) {
                 // Показываем игру сразу после первого кадра, без фиксированной задержки
                 runOnUiThread { glView.visibility = View.VISIBLE }
             },

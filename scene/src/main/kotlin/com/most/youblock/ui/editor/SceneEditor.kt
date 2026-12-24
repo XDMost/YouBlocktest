@@ -89,6 +89,7 @@ fun SceneEditor(
     var pendingModels by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var modelChoiceOpen by remember { mutableStateOf(false) }
     var pendingModelObject by remember { mutableStateOf(false) }
+    var replaceTarget by remember { mutableStateOf<SceneAsset?>(null) }
 
     val sceneDir = remember(project.id, scene.id) { ProjectManager.getSceneDir(project.id, scene.id) }
     val assetType: String? = when (activeTab) {
@@ -296,6 +297,14 @@ fun SceneEditor(
             name = target.name,
             warning = if (usedBy.isEmpty()) null else LanguageManager.get("model_in_use") + ": " + usedBy.joinToString(", "),
             confirmEnabled = usedBy.isEmpty(),
+            extraText = if (usedBy.isEmpty()) null else LanguageManager.get("replace_model"),
+            onExtra = if (usedBy.isEmpty()) null else {
+                {
+                    replaceTarget = target
+                    assetToDelete = null
+                    pickReplace.launch("*/*")
+                }
+            },
             onDismiss = { assetToDelete = null },
             onConfirm = {
                 assetToDelete = null
@@ -357,6 +366,20 @@ fun SceneEditor(
     }
 
     // ---------- Импорт модели из выбранных файлов (obj, mtl, текстуры) ----------
+    // ---------- Замена файлов модели, которую нельзя удалить ----------
+    val pickReplace = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+        val t = replaceTarget
+        replaceTarget = null
+        val dir = sceneDir
+        if (uris.isNotEmpty() && t != null && dir != null) {
+            scope.launch {
+                val ok = withContext(Dispatchers.IO) { SceneAssetManager.replaceModelFiles(context, dir, t.id, uris) }
+                if (ok) refreshTick++
+                Toast.makeText(context, LanguageManager.get(if (ok) "options_saved" else "error_action"), Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     if (pendingModels.isNotEmpty()) {
         val uris = pendingModels
         val asObject = pendingModelObject

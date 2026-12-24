@@ -282,6 +282,30 @@ object SceneAssetManager {
         return writeMeta(dir, obj)
     }
 
+    /**
+     * Заменяет файлы модели новыми. id и имя остаются, поэтому объекты, которые ссылаются
+     * на модель, начинают показывать новую. Текстура модели (texture.png) сохраняется.
+     */
+    fun replaceModelFiles(context: Context, sceneDir: File, modelId: String, uris: List<Uri>): Boolean {
+        val dir = findById(sceneDir, TYPE_MODELS, modelId) ?: return false
+        dir.listFiles()
+            ?.filter { it.isFile && it.name != ASSET_META && it.name != TEXTURE_FILE }
+            ?.forEach { it.delete() }
+        var hasObj = false
+        return try {
+            for (uri in uris) {
+                val fileName = displayName(context, uri) ?: continue
+                val input = context.contentResolver.openInputStream(uri) ?: continue
+                input.use { src -> FileOutputStream(File(dir, sanitize(fileName))).use { out -> src.copyTo(out) } }
+                if (fileName.endsWith(".obj", ignoreCase = true)) hasObj = true
+            }
+            hasObj
+        } catch (e: Exception) {
+            Log.e(TAG, "Error replacing model", e)
+            false
+        }
+    }
+
     /** Имена объектов, которые ссылаются на модель из библиотеки. */
     fun objectsUsingModel(sceneDir: File, modelId: String): List<String> {
         val dirs = typeDir(sceneDir, TYPE_OBJECTS).listFiles { f -> f.isDirectory } ?: return emptyList()

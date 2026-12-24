@@ -61,7 +61,7 @@ class MenuOverlayView(context: Context) : View(context) {
         val cy = mainCy()
         val e = smooth(progress)
         if (progress > 0.001f) drawPanel(canvas, cx, cy, e)
-        for (i in 1..2) {
+        for (i in 1..3) {
             val s = itemScale(i)
             if (s > 0.001f) drawSubItem(canvas, cx, cy + gap * i, s, i)
         }
@@ -74,7 +74,7 @@ class MenuOverlayView(context: Context) : View(context) {
     private fun drawPanel(c: Canvas, cx: Float, cy: Float, e: Float) {
         val half = dp(31f)
         val top = cy - mainHalf
-        val fullBottom = cy + gap * 2 + subHalf + dp(12f)
+        val fullBottom = cy + gap * 3 + subHalf + dp(12f)
         val bottom = top + (fullBottom - top) * e
         val r = minOf(dp(20f), (bottom - top) / 2f).coerceAtLeast(0f)
         rect.set(cx - half, top, cx + half, bottom)
@@ -131,6 +131,17 @@ class MenuOverlayView(context: Context) : View(context) {
             iconP.strokeWidth = dp(2.4f)
             rect.set(cx - sq, cy - sq, cx + sq, cy + sq)
             c.drawRoundRect(rect, dp(3f), dp(3f), iconP)
+        } else if (i == 2) {
+            // Отладка: три столбика, заливаются, когда включено
+            val active = GameMenuBridge.showDebug
+            drawCard(c, cx, cy, half, if (active) colorText else colorCard, shadow = false)
+            fill.color = if (active) colorDark else colorText
+            val bw = dp(4f) * s
+            for ((k, hgt) in listOf(10f, 16f, 22f).withIndex()) {
+                val left = cx - dp(9f) * s + k * dp(6.5f) * s
+                val bottom = cy + dp(11f) * s
+                c.drawRect(left, bottom - dp(hgt) * s, left + bw, bottom, fill)
+            }
         } else {
             // Выход обратно: стрелка влево
             drawCard(c, cx, cy, half, colorCard, shadow = false)
@@ -199,6 +210,11 @@ class MenuOverlayView(context: Context) : View(context) {
             return true
         }
         if (itemScale(2) > 0.8f && dist(x, y, cx, cy + gap * 2) <= hit) {
+            GameMenuBridge.showDebug = !GameMenuBridge.showDebug
+            invalidate()
+            return true
+        }
+        if (itemScale(3) > 0.8f && dist(x, y, cx, cy + gap * 3) <= hit) {
             (context as? Activity)?.finish()
             return true
         }
