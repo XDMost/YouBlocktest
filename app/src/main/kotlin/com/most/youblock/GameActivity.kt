@@ -1,7 +1,9 @@
 package com.most.youblock
 
 import android.content.pm.ActivityInfo
+import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
+import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import com.badlogic.gdx.backends.android.AndroidApplication
@@ -22,6 +24,8 @@ class GameActivity : AndroidApplication() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Без системной анимации открытия: иначе игровая поверхность мигает во время перехода
+        overridePendingTransition(0, 0)
 
         val scene = intent.getStringExtra(EXTRA_SCENE_DIR)
             ?.let { SceneLoader.loadScene(FileHandle(File(it))) }
@@ -42,6 +46,7 @@ class GameActivity : AndroidApplication() {
         val game = YouBlockGame(listOfNotNull(scene), { finish() }, true)
         val glView = initializeForView(game, config)
 
+        window.setBackgroundDrawable(ColorDrawable(0xFF000000.toInt()))
         val root = FrameLayout(this)
         root.addView(
             glView,
@@ -52,6 +57,14 @@ class GameActivity : AndroidApplication() {
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         )
         setContentView(root)
+        // Скрываем игровой вид на время поворота и первых кадров, чтобы не было вспышки
+        glView.visibility = View.INVISIBLE
+        glView.postDelayed({ glView.visibility = View.VISIBLE }, 400)
+    }
+
+    override fun finish() {
+        super.finish()
+        overridePendingTransition(0, 0)
     }
 
     override fun onResume() {

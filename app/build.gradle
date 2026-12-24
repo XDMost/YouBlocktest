@@ -15,6 +15,26 @@ android {
     namespace 'com.most.youblock'
     compileSdk 36
 
+    signingConfigs {
+        release {
+            storeFile file('keystore/youblock.p12')
+            storePassword 'youblock-test-2026'
+            keyAlias 'youblock'
+            keyPassword 'youblock-test-2026'
+            storeType 'pkcs12'
+        }
+    }
+
+    buildTypes {
+        release {
+            signingConfig signingConfigs.release
+            minifyEnabled false
+        }
+        debug {
+            signingConfig signingConfigs.release
+        }
+    }
+
     defaultConfig {
         applicationId 'com.most.youblock'
         minSdk 21

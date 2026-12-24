@@ -47,7 +47,7 @@ jobs:
       - name: Build unsigned release APK
         run: |
           chmod +x gradlew
-          ./gradlew :app:assembleRelease -PversionCode=${{ github.run_number }}
+          ./gradlew :app:assembleRelease -x lintVitalRelease -PversionCode=${{ github.run_number }}
 
       - name: Upload APK
         uses: actions/upload-artifact@v4

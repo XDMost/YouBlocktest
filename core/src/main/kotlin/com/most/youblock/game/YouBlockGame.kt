@@ -101,6 +101,7 @@ class YouBlockGame(
     private var menuOpen = false
     private var menuAnim = 0f           // 0 — закрыто, 1 — открыто
     private var showCoords = false
+    private var lastError: String? = null
 
     /** Подготовленная сцена: текстуры и размеры уже вычислены. */
     private class SceneRender(
@@ -362,6 +363,7 @@ class YouBlockGame(
         batch.projectionMatrix = uiCamera.combined
         batch.begin()
         if (current == null) font.draw(batch, title, 24f, worldH - 24f)
+        lastError?.let { font.draw(batch, "3D: $it", 24f, 60f) }
         batch.end()
     }
 
@@ -484,7 +486,7 @@ class YouBlockGame(
         for (obj in scene.objects) {
             val file = obj.modelFile ?: continue
             try {
-                val model = ObjLoader().loadModel(file)
+                val model = loadModelSafe(file)
                 loaded.add(model)
                 obj.modelTexture?.let { tf ->
                     loadTexture(tf)?.let { tex ->
@@ -507,6 +509,7 @@ class YouBlockGame(
             } catch (e: Exception) {
                 // Модель не прочиталась: ставим красный куб, чтобы объект был виден, и пишем причину в лог
                 Gdx.app.error("YouBlock", "3D model failed: ${obj.name}", e)
+                lastError = "${obj.name}: ${e.message}"
                 val box = ModelBuilder().createBox(
                     MODEL_SIZE * 0.5f, MODEL_SIZE * 0.5f, MODEL_SIZE * 0.5f,
                     Material(ColorAttribute.createDiffuse(Color.RED)),
@@ -519,6 +522,20 @@ class YouBlockGame(
             }
         }
         return SceneRender(scene, textures, emptyList(), models, loaded, true, background, title)
+    }
+
+    /** Сначала обычная загрузка; если не вышло — без строк mtllib/usemtl (файла .mtl может не быть). */
+    private fun loadModelSafe(file: FileHandle): Model {
+        return try {
+            ObjLoader().loadModel(file)
+        } catch (first: Exception) {
+            val lines = file.readString().lines()
+                .filter { !it.startsWith("mtllib") && !it.startsWith("usemtl") }
+            val tmp = Gdx.files.local("cache/${file.name()}")
+            tmp.parent().mkdirs()
+            tmp.writeString(lines.joinToString("\n"), false)
+            ObjLoader().loadModel(tmp)
+        }
     }
 
     private fun loadTexture(file: FileHandle): Texture? {
