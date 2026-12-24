@@ -224,3 +224,34 @@ private fun ChoiceButton(text: String, onClick: () -> Unit) {
         Text(text, color = TextColor, fontSize = 15.sp, fontFamily = buttonFont)
     }
 }
+
+/** Диалог с двумя вариантами. */
+@Composable
+fun ChoiceDialog(
+    title: String,
+    first: String,
+    second: String,
+    onFirst: () -> Unit,
+    onSecond: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val titleFont = FontFamily(Font(R.font.russo_one, FontWeight.Normal))
+    val buttonFont = FontFamily(Font(R.font.aminahs_bold, FontWeight.Normal))
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = CardColor,
+        title = { Text(title, color = TextColor, fontFamily = titleFont) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                ChoiceButton(first, onFirst)
+                ChoiceButton(second, onSecond)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(LanguageManager.get("cancel"), color = Color(0xFF8E928D), fontFamily = buttonFont)
+            }
+        }
+    )
+}

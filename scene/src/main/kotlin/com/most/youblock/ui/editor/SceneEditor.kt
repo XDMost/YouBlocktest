@@ -86,6 +86,9 @@ fun SceneEditor(
     var spriteTarget by remember { mutableStateOf<SceneAsset?>(null) }
     var textureTarget by remember { mutableStateOf<SceneAsset?>(null) }
     var textureFromSprite by remember { mutableStateOf(false) }
+    var pendingModels by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    var modelChoiceOpen by remember { mutableStateOf(false) }
+    var pendingModelObject by remember { mutableStateOf(false) }
 
     val sceneDir = remember(project.id, scene.id) { ProjectManager.getSceneDir(project.id, scene.id) }
     val assetType: String? = when (activeTab) {
@@ -112,8 +115,8 @@ fun SceneEditor(
     val pickVideo = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) pendingImage = uri
     }
-    val pickModel = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) pendingImage = uri
+    val pickModel = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+        if (uris.isNotEmpty()) pendingModels = uris
     }
     val pickTexture = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         val target = textureTarget
@@ -156,7 +159,11 @@ fun SceneEditor(
                 SceneAssetManager.TYPE_VIDEO -> pickVideo.launch("video/*")
                 SceneAssetManager.TYPE_MODELS -> pickModel.launch("*/*")
                 SceneAssetManager.TYPE_OBJECTS -> {
-                    if (sceneMode == "3d") modelPickerOpen = true else pickImage.launch("image/*")
+                    if (sceneMode == "3d") {
+                        modelChoiceOpen = true
+                    } else {
+                        pickImage.launch("image/*")
+                    }
                 }
                 else -> pickImage.launch("image/*")
             }
@@ -299,13 +306,73 @@ fun SceneEditor(
         }
     }
 
+    // ---------- Выбор для 3D объекта: из файлов или уже добавленная ----------
+    if (modelChoiceOpen) {
+        ChoiceDialog(
+            title = LanguageManager.get("model_choice_title"),
+            first = LanguageManager.get("model_from_files"),
+            second = LanguageManager.get("model_from_library"),
+            onFirst = {
+                modelChoiceOpen = false
+                pendingModelObject = true
+                pickModel.launch("*/*")
+            },
+            onSecond = {
+                modelChoiceOpen = false
+                if (sceneDir != null && SceneAssetManager.load(sceneDir, SceneAssetManager.TYPE_MODELS).isEmpty()) {
+                    activeTab = "models"
+                    Toast.makeText(context, LanguageManager.get("models_first"), Toast.LENGTH_LONG).show()
+                } else {
+                    modelPickerOpen = true
+                }
+            },
+            onDismiss = { modelChoiceOpen = false }
+        )
+    }
+
+    // ---------- Импорт модели из выбранных файлов (obj, mtl, текстуры) ----------
+    if (pendingModels.isNotEmpty()) {
+        val uris = pendingModels
+        val asObject = pendingModelObject
+        NameInputDialog(
+            title = LanguageManager.get("new_model_title"),
+            initialName = "",
+            isTaken = { n -> sceneDir != null && SceneAssetManager.isNameTaken(sceneDir, SceneAssetManager.TYPE_MODELS, n) },
+            onDismiss = {
+                pendingModels = emptyList()
+                pendingModelObject = false
+            },
+            onConfirm = { name ->
+                pendingModels = emptyList()
+                pendingModelObject = false
+                val dir = sceneDir
+                if (dir != null) {
+                    scope.launch {
+                        val ok = withContext(Dispatchers.IO) {
+                            val modelId = SceneAssetManager.addModel(context, dir, name, uris)
+                            if (modelId == null) {
+                                false
+                            } else if (asObject) {
+                                SceneAssetManager.addRef(dir, SceneAssetManager.TYPE_OBJECTS, name, "modelId", modelId)
+                            } else {
+                                true
+                            }
+                        }
+                        if (ok) refreshTick++
+                        Toast.makeText(context, LanguageManager.get(if (ok) "options_saved" else "error_action"), Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        )
+    }
+
     // ---------- Выбор 3D модели для объекта (режим 3D) ----------
     if (modelPickerOpen) {
         val modelItems = remember { sceneDir?.let { SceneAssetManager.load(it, SceneAssetManager.TYPE_MODELS) } ?: emptyList() }
         AssetPickerDialog(
             title = LanguageManager.get("pick_model_title"),
             items = modelItems,
-            emptyText = LanguageManager.get("no_models"),
+            emptyText = LanguageManager.get("models_first"),
             onPick = { m ->
                 modelPickerOpen = false
                 val dir = sceneDir

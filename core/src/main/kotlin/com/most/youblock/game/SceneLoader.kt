@@ -85,7 +85,7 @@ object SceneLoader {
                 val spriteImage = if (spriteId.isNotEmpty()) spriteImageOf(sceneDir, spriteId) else null
 
                 val modelDir = if (modelId.isNotEmpty()) findById(sceneDir, "models", modelId) else null
-                val modelFile = modelDir?.child("model.obj")?.takeIf { it.exists() }
+                val modelFile = modelDir?.list()?.firstOrNull { it.name().endsWith(".obj", ignoreCase = true) }
                 val modelTexture = modelDir?.let { textureOf(sceneDir, it) }
 
                 SceneObject(

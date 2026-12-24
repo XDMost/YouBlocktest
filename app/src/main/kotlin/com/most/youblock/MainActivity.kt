@@ -398,12 +398,13 @@ class MainActivity : ComponentActivity() {
                 NewSceneDialog(
                     isNameTaken = { n -> currentProject?.let { ProjectManager.isSceneNameTaken(it.id, n) } ?: false },
                     onDismiss = { showNewSceneDialog = false },
-                    onCreate = { newScene, imageUri ->
+                    onCreate = { newScene, imageUri, mode ->
                         val project = currentProject
                         if (project != null) {
                             scope.launch {
                                 val ok = withContext(Dispatchers.IO) {
                                     val saved = ProjectManager.saveScene(context, project.id, newScene, imageUri)
+                                    if (saved && mode == "3d") ProjectManager.setSceneMode(project.id, newScene.id, mode)
                                     if (saved) scenes = ProjectManager.loadScenes(context, project.id)
                                     saved
                                 }

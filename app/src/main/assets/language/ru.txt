@@ -72,3 +72,7 @@ pick_sprite_title=Выберите спрайт
 clear_ref=Снять
 texture_file=Из файла
 texture_sprite=Из спрайтов
+models_first=Сначала импортируйте модель во вкладке «3D модели (OBJ)»
+model_choice_title=Добавить 3D объект
+model_from_files=Из файлов
+model_from_library=Взять добавленную

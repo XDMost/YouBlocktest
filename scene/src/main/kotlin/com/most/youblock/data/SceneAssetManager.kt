@@ -2,6 +2,7 @@ package com.most.youblock
 
 import android.content.Context
 import android.net.Uri
+import android.provider.OpenableColumns
 import android.util.Log
 import android.webkit.MimeTypeMap
 import org.json.JSONObject
@@ -137,6 +138,50 @@ object SceneAssetManager {
         val dir = findById(sceneDir, TYPE_SPRITES, spriteId) ?: return null
         return File(dir, IMAGE_FILE).takeIf { it.exists() }?.absolutePath
     }
+
+    /**
+     * Импорт модели: копируются все выбранные файлы с их именами (obj, mtl, текстуры),
+     * чтобы материалы находились рядом с моделью. Обязателен хотя бы один .obj.
+     * Возвращает id новой модели или null при ошибке.
+     */
+    fun addModel(context: Context, sceneDir: File, name: String, uris: List<Uri>): String? {
+        if (isNameTaken(sceneDir, TYPE_MODELS, name)) return null
+        val parent = typeDir(sceneDir, TYPE_MODELS)
+        if (!parent.exists() && !parent.mkdirs()) return null
+        val dir = uniqueDir(parent, name)
+        if (!dir.mkdirs()) return null
+        return try {
+            var hasObj = false
+            for (uri in uris) {
+                val fileName = displayName(context, uri) ?: continue
+                val input = context.contentResolver.openInputStream(uri) ?: continue
+                input.use { src ->
+                    FileOutputStream(File(dir, sanitize(fileName))).use { out -> src.copyTo(out) }
+                }
+                if (fileName.endsWith(".obj", ignoreCase = true)) hasObj = true
+            }
+            if (!hasObj) {
+                dir.deleteRecursively()
+                return null
+            }
+            val id = UUID.randomUUID().toString()
+            val saved = writeMeta(dir, JSONObject().apply {
+                put("id", id)
+                put("name", name)
+                put("createdAt", System.currentTimeMillis())
+            })
+            if (saved) id else null
+        } catch (e: Exception) {
+            Log.e(TAG, "Error adding model", e)
+            dir.deleteRecursively()
+            null
+        }
+    }
+
+    private fun displayName(context: Context, uri: Uri): String? =
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
 
     fun isNameTaken(sceneDir: File, type: String, name: String, excludeId: String? = null): Boolean {
         val dirs = typeDir(sceneDir, type).listFiles { f -> f.isDirectory } ?: return false

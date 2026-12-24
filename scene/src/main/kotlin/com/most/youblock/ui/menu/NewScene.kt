@@ -40,7 +40,7 @@ import java.util.UUID
 @Composable
 fun NewSceneDialog(
     onDismiss: () -> Unit,
-    onCreate: (SceneData, Uri?) -> Unit,
+    onCreate: (SceneData, Uri?, String) -> Unit,
     isNameTaken: (String) -> Boolean = { false }
 ) {
     val configuration = LocalConfiguration.current
@@ -125,14 +125,15 @@ fun NewSceneDialog(
                     }
                     
                     Row(
-                        modifier = Modifier.weight(1f).alpha(0.5f),
+                        modifier = Modifier.weight(1f).clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) { is3D = true },
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        CustomCheckBox(checked = false, onCheckedChange = {}) 
+                        CustomCheckBox(checked = is3D, onCheckedChange = { is3D = true })
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(LanguageManager.get("mode_3d"), color = textSecondary, fontSize = 14.sp, fontFamily = buttonFont)
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("🔒", fontSize = 12.sp)
                     }
                 }
 
@@ -144,7 +145,7 @@ fun NewSceneDialog(
                             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
                                 if (sceneName.isNotBlank() && !nameTaken) {
                                     val newScene = SceneData(id = UUID.randomUUID().toString(), name = sceneName, note = sceneNote, iconUri = null)
-                                    onCreate(newScene, selectedImageUri)
+                                    onCreate(newScene, selectedImageUri, if (is3D) "3d" else "2d")
                                 } else {
                                     if (sceneName.isBlank()) errorMessage = "Enter scene name"
                                 }
