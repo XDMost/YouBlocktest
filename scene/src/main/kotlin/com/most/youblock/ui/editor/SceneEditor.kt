@@ -124,7 +124,7 @@ fun SceneEditor(
         val dir = sceneDir
         if (uri != null && target != null && dir != null) {
             scope.launch {
-                val ok = withContext(Dispatchers.IO) { SceneAssetManager.setTextureFile(context, dir, target.id, uri) }
+                val ok = withContext(Dispatchers.IO) { SceneAssetManager.setTextureFileFor(context, dir, assetType ?: SceneAssetManager.TYPE_MODELS, target.id, uri) }
                 if (ok) refreshTick++
                 Toast.makeText(context, LanguageManager.get(if (ok) "options_saved" else "error_action"), Toast.LENGTH_SHORT).show()
             }
@@ -132,6 +132,7 @@ fun SceneEditor(
     }
 
     LaunchedEffect(activeTab, refreshTick) {
+        assets = emptyList()
         val dir = sceneDir
         val type = assetType
         assets = if (dir != null && type != null) {
@@ -448,7 +449,7 @@ fun SceneEditor(
                     if (dir != null) {
                         scope.launch {
                             val ok = withContext(Dispatchers.IO) {
-                                SceneAssetManager.setTextureSprite(dir, target.id, sprite.id)
+                                SceneAssetManager.setTextureSpriteFor(dir, assetType ?: SceneAssetManager.TYPE_MODELS, target.id, sprite.id)
                             }
                             if (ok) refreshTick++
                         }
@@ -499,10 +500,6 @@ fun SceneEditor(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(start = 16.dp).weight(1f)
             )
-            ModeToggle(mode = sceneMode) { m ->
-                sceneMode = m
-                ProjectManager.setSceneMode(project.id, scene.id, m)
-            }
         }
     }
 
@@ -608,7 +605,7 @@ fun SceneEditor(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         items(assets, key = { it.id }) { asset ->
-                            ModelRow(name = asset.name, onAction = { action -> onAssetAction(asset, action) })
+                            ModelRow(name = asset.name, extra = ItemAction.TEXTURE, onAction = { action -> onAssetAction(asset, action) })
                         }
                     }
                 }

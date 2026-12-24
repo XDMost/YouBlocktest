@@ -86,7 +86,7 @@ object SceneLoader {
 
                 val modelDir = if (modelId.isNotEmpty()) findById(sceneDir, "models", modelId) else null
                 val modelFile = modelDir?.list()?.firstOrNull { it.name().endsWith(".obj", ignoreCase = true) }
-                val modelTexture = modelDir?.let { textureOf(sceneDir, it) }
+                val modelTexture = textureOf(sceneDir, dir) ?: modelDir?.let { textureOf(sceneDir, it) }
 
                 SceneObject(
                     name = name,

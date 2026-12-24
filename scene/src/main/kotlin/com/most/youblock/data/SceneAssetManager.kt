@@ -134,6 +134,26 @@ object SceneAssetManager {
         return setRef(sceneDir, TYPE_MODELS, modelId, "textureSpriteId", spriteId)
     }
 
+    /** Текстура у ресурса (объекта или модели) из файла. */
+    fun setTextureFileFor(context: Context, sceneDir: File, type: String, id: String, uri: Uri): Boolean {
+        val dir = findById(sceneDir, type, id) ?: return false
+        return try {
+            val input = context.contentResolver.openInputStream(uri) ?: return false
+            input.use { src -> FileOutputStream(File(dir, TEXTURE_FILE)).use { out -> src.copyTo(out) } }
+            setRef(sceneDir, type, id, "textureSpriteId", null)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error saving texture", e)
+            false
+        }
+    }
+
+    /** Текстура у ресурса (объекта или модели) из спрайта: только ссылка. */
+    fun setTextureSpriteFor(sceneDir: File, type: String, id: String, spriteId: String): Boolean {
+        val dir = findById(sceneDir, type, id) ?: return false
+        File(dir, TEXTURE_FILE).delete()
+        return setRef(sceneDir, type, id, "textureSpriteId", spriteId)
+    }
+
     fun findSpriteImage(sceneDir: File, spriteId: String): String? {
         val dir = findById(sceneDir, TYPE_SPRITES, spriteId) ?: return null
         return File(dir, IMAGE_FILE).takeIf { it.exists() }?.absolutePath

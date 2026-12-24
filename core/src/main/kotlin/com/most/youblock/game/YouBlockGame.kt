@@ -6,7 +6,10 @@ import com.badlogic.gdx.Input
 import com.badlogic.gdx.files.FileHandle
 import com.badlogic.gdx.graphics.Color
 import com.badlogic.gdx.graphics.g3d.Environment
+import com.badlogic.gdx.graphics.VertexAttributes
+import com.badlogic.gdx.graphics.g3d.Material
 import com.badlogic.gdx.graphics.g3d.Model
+import com.badlogic.gdx.graphics.g3d.utils.ModelBuilder
 import com.badlogic.gdx.graphics.g3d.ModelBatch
 import com.badlogic.gdx.graphics.g3d.ModelInstance
 import com.badlogic.gdx.graphics.g3d.attributes.ColorAttribute
@@ -502,7 +505,17 @@ class YouBlockGame(
                     .translate(-center.x, -center.y, -center.z)
                 models.add(inst)
             } catch (e: Exception) {
-                // модель не загрузилась: объект пропускаем, остальная сцена работает
+                // Модель не прочиталась: ставим красный куб, чтобы объект был виден, и пишем причину в лог
+                Gdx.app.error("YouBlock", "3D model failed: ${obj.name}", e)
+                val box = ModelBuilder().createBox(
+                    MODEL_SIZE * 0.5f, MODEL_SIZE * 0.5f, MODEL_SIZE * 0.5f,
+                    Material(ColorAttribute.createDiffuse(Color.RED)),
+                    (VertexAttributes.Usage.Position or VertexAttributes.Usage.Normal).toLong()
+                )
+                loaded.add(box)
+                val inst = ModelInstance(box)
+                inst.transform.idt().translate(obj.x, obj.y, obj.z)
+                models.add(inst)
             }
         }
         return SceneRender(scene, textures, emptyList(), models, loaded, true, background, title)
