@@ -173,6 +173,17 @@ fun SceneEditor(
         }
     }
 
+    // Что показывать в меню модели: «Текстура» или «Удалить текстуру», если текстура уже есть
+    val textureActionFor: (SceneAsset) -> ItemAction = { a ->
+        val d = sceneDir
+        val t = assetType
+        if (d != null && t != null && SceneAssetManager.hasTexture(d, t, a.id)) {
+            ItemAction.REMOVE_TEXTURE
+        } else {
+            ItemAction.TEXTURE
+        }
+    }
+
     val onAssetAction: (SceneAsset, ItemAction) -> Unit = { asset, action ->
         val dir = sceneDir
         val type = assetType
@@ -197,6 +208,13 @@ fun SceneEditor(
                 ItemAction.OPTIONS -> Toast.makeText(context, LanguageManager.get("options_soon"), Toast.LENGTH_SHORT).show()
                 ItemAction.TEXTURE -> textureTarget = asset
                 ItemAction.PICK_SPRITE -> spriteTarget = asset
+                ItemAction.REMOVE_TEXTURE -> {
+                    scope.launch {
+                        val ok = withContext(Dispatchers.IO) { SceneAssetManager.removeTexture(dir, type, asset.id) }
+                        if (ok) refreshTick++
+                        Toast.makeText(context, LanguageManager.get(if (ok) "item_deleted" else "error_action"), Toast.LENGTH_SHORT).show()
+                    }
+                }
             }
         }
     }
@@ -338,7 +356,13 @@ fun SceneEditor(
         NameInputDialog(
             title = LanguageManager.get("new_model_title"),
             initialName = "",
-            isTaken = { n -> sceneDir != null && SceneAssetManager.isNameTaken(sceneDir, SceneAssetManager.TYPE_MODELS, n) },
+            isTaken = { n ->
+                sceneDir != null && SceneAssetManager.isNameTaken(
+                    sceneDir,
+                    if (asObject) SceneAssetManager.TYPE_OBJECTS else SceneAssetManager.TYPE_MODELS,
+                    n
+                )
+            },
             onDismiss = {
                 pendingModels = emptyList()
                 pendingModelObject = false
@@ -350,14 +374,8 @@ fun SceneEditor(
                 if (dir != null) {
                     scope.launch {
                         val ok = withContext(Dispatchers.IO) {
-                            val modelId = SceneAssetManager.addModel(context, dir, name, uris)
-                            if (modelId == null) {
-                                false
-                            } else if (asObject) {
-                                SceneAssetManager.addRef(dir, SceneAssetManager.TYPE_OBJECTS, name, "modelId", modelId)
-                            } else {
-                                true
-                            }
+                            val type = if (asObject) SceneAssetManager.TYPE_OBJECTS else SceneAssetManager.TYPE_MODELS
+                            SceneAssetManager.addModel(context, dir, name, uris, type) != null
                         }
                         if (ok) refreshTick++
                         Toast.makeText(context, LanguageManager.get(if (ok) "options_saved" else "error_action"), Toast.LENGTH_SHORT).show()
@@ -605,7 +623,7 @@ fun SceneEditor(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         items(assets, key = { it.id }) { asset ->
-                            ModelRow(name = asset.name, extra = ItemAction.TEXTURE, onAction = { action -> onAssetAction(asset, action) })
+                            ModelRow(name = asset.name, extra = textureActionFor(asset), onAction = { action -> onAssetAction(asset, action) })
                         }
                     }
                 }
@@ -633,7 +651,7 @@ fun SceneEditor(
                         items(assets, key = { it.id }) { asset ->
                             ModelRow(
                                 name = asset.name,
-                                extra = ItemAction.TEXTURE,
+                                extra = textureActionFor(asset),
                                 onAction = { action -> onAssetAction(asset, action) }
                             )
                         }

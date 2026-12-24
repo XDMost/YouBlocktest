@@ -154,19 +154,31 @@ object SceneAssetManager {
         return setRef(sceneDir, type, id, "textureSpriteId", spriteId)
     }
 
+    /** Есть ли у ресурса текстура (файл или ссылка на спрайт). */
+    fun hasTexture(sceneDir: File, type: String, id: String): Boolean {
+        val dir = findById(sceneDir, type, id) ?: return false
+        return File(dir, TEXTURE_FILE).exists() || readMeta(dir)?.has("textureSpriteId") == true
+    }
+
+    /** Удаляет текстуру: файл и ссылку на спрайт. */
+    fun removeTexture(sceneDir: File, type: String, id: String): Boolean {
+        val dir = findById(sceneDir, type, id) ?: return false
+        File(dir, TEXTURE_FILE).delete()
+        return setRef(sceneDir, type, id, "textureSpriteId", null)
+    }
+
     fun findSpriteImage(sceneDir: File, spriteId: String): String? {
         val dir = findById(sceneDir, TYPE_SPRITES, spriteId) ?: return null
         return File(dir, IMAGE_FILE).takeIf { it.exists() }?.absolutePath
     }
 
     /**
-     * Импорт модели: копируются все выбранные файлы с их именами (obj, mtl, текстуры),
-     * чтобы материалы находились рядом с моделью. Обязателен хотя бы один .obj.
-     * Возвращает id новой модели или null при ошибке.
+     * Импорт 3D файлов (obj, mtl, текстуры) в папку type: TYPE_MODELS — библиотека моделей,
+     * TYPE_OBJECTS — файлы самого объекта. Возвращает id новой записи или null.
      */
-    fun addModel(context: Context, sceneDir: File, name: String, uris: List<Uri>): String? {
-        if (isNameTaken(sceneDir, TYPE_MODELS, name)) return null
-        val parent = typeDir(sceneDir, TYPE_MODELS)
+    fun addModel(context: Context, sceneDir: File, name: String, uris: List<Uri>, type: String = TYPE_MODELS): String? {
+        if (isNameTaken(sceneDir, type, name)) return null
+        val parent = typeDir(sceneDir, type)
         if (!parent.exists() && !parent.mkdirs()) return null
         val dir = uniqueDir(parent, name)
         if (!dir.mkdirs()) return null

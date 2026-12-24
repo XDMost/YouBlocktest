@@ -24,7 +24,8 @@ enum class ItemAction(val labelKey: String) {
     DELETE("action_delete"),
     OPTIONS("action_options"),
     TEXTURE("action_texture"),
-    PICK_SPRITE("action_pick_sprite")
+    PICK_SPRITE("action_pick_sprite"),
+    REMOVE_TEXTURE("action_remove_texture")
 }
 
 @Composable
@@ -184,6 +185,6 @@ fun DeleteItemDialog(
 /** Какие пункты показывать: «Опции» по флагу, дополнительное действие — только когда оно передано. */
 private fun isVisible(action: ItemAction, showOptions: Boolean, extra: ItemAction?): Boolean = when (action) {
     ItemAction.OPTIONS -> showOptions
-    ItemAction.TEXTURE, ItemAction.PICK_SPRITE -> action == extra
+    ItemAction.TEXTURE, ItemAction.PICK_SPRITE, ItemAction.REMOVE_TEXTURE -> action == extra
     else -> true
 }

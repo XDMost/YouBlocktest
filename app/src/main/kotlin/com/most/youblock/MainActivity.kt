@@ -125,7 +125,7 @@ class MainActivity : ComponentActivity() {
                     ItemAction.RENAME -> projectToRename = project
                     ItemAction.DELETE -> projectToDelete = project
                     ItemAction.OPTIONS -> projectToEdit = project
-                    ItemAction.TEXTURE, ItemAction.PICK_SPRITE -> Unit
+                    ItemAction.TEXTURE, ItemAction.PICK_SPRITE, ItemAction.REMOVE_TEXTURE -> Unit
                 }
             }
 
@@ -150,7 +150,7 @@ class MainActivity : ComponentActivity() {
                         ItemAction.RENAME -> sceneToRename = scene
                         ItemAction.DELETE -> sceneToDelete = scene
                         ItemAction.OPTIONS -> sceneToEdit = scene
-                        ItemAction.TEXTURE, ItemAction.PICK_SPRITE -> Unit
+                        ItemAction.TEXTURE, ItemAction.PICK_SPRITE, ItemAction.REMOVE_TEXTURE -> Unit
                     }
                 }
             }

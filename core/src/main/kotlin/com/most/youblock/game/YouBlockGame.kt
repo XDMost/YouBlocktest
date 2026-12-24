@@ -576,22 +576,45 @@ class YouBlockGame(
                     uvs.add(floatArrayOf(parts[1].toFloat(), parts[2].toFloat()))
                 }
                 "f" -> {
-                    val verts = parts.drop(1).mapNotNull { token ->
+                    val refs = parts.drop(1).mapNotNull { token ->
                         val f = token.split("/")
                         val p = resolve(f[0], positions.size) ?: return@mapNotNull null
                         val t = f.getOrNull(1)?.let { resolve(it, uvs.size) }
                         val n = f.getOrNull(2)?.let { resolve(it, normals.size) }
-                        MeshPartBuilder.VertexInfo().apply {
-                            setPos(positions[p][0], positions[p][1], positions[p][2])
-                            if (n != null) setNor(normals[n][0], normals[n][1], normals[n][2]) else setNor(0f, 0f, 1f)
-                            if (t != null) setUV(uvs[t][0], uvs[t][1])
-                        }
+                        Triple(p, t, n)
                     }
-                    for (k in 1 until verts.size - 1) part.triangle(verts[0], verts[k], verts[k + 1])
+                    if (refs.size >= 3) {
+                        // Нормаль грани — для вершин без vn, иначе освещение будет неверным
+                        val fn = faceNormal(positions[refs[0].first], positions[refs[1].first], positions[refs[2].first])
+                        val verts = refs.map { (p, t, n) ->
+                            MeshPartBuilder.VertexInfo().apply {
+                                setPos(positions[p][0], positions[p][1], positions[p][2])
+                                if (n != null) setNor(normals[n][0], normals[n][1], normals[n][2])
+                                else setNor(fn[0], fn[1], fn[2])
+                                // В OBJ V начинается снизу, в текстуре libGDX — сверху: переворачиваем
+                                if (t != null) setUV(uvs[t][0], 1f - uvs[t][1])
+                            }
+                        }
+                        for (k in 1 until verts.size - 1) part.triangle(verts[0], verts[k], verts[k + 1])
+                    }
                 }
             }
         }
         return mb.end()
+    }
+
+    private fun faceNormal(a: FloatArray, b: FloatArray, c: FloatArray): FloatArray {
+        val ux = b[0] - a[0]
+        val uy = b[1] - a[1]
+        val uz = b[2] - a[2]
+        val vx = c[0] - a[0]
+        val vy = c[1] - a[1]
+        val vz = c[2] - a[2]
+        val nx = uy * vz - uz * vy
+        val ny = uz * vx - ux * vz
+        val nz = ux * vy - uy * vx
+        val len = kotlin.math.sqrt(nx * nx + ny * ny + nz * nz)
+        return if (len > 0f) floatArrayOf(nx / len, ny / len, nz / len) else floatArrayOf(0f, 0f, 1f)
     }
 
     private fun loadTexture(file: FileHandle): Texture? {

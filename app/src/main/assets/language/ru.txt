@@ -76,3 +76,4 @@ models_first=Сначала импортируйте модель во вкла�
 model_choice_title=Добавить 3D объект
 model_from_files=Из файлов
 model_from_library=Взять добавленную
+action_remove_texture=Удалить текстуру
