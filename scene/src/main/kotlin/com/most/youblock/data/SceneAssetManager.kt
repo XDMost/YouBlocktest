@@ -22,12 +22,15 @@ object SceneAssetManager {
     private const val ASSET_META = "asset.json"
     private const val IMAGE_FILE = "image.png"
     private const val FONT_FILE = "font.ttf"
+    private const val MODEL_FILE = "model.obj"
+    private const val TEXTURE_FILE = "texture.png"
 
     const val TYPE_OBJECTS = "objects"
     const val TYPE_SPRITES = "sprites"
     const val TYPE_FONTS = "fonts"
     const val TYPE_SOUNDS = "sounds"
     const val TYPE_VIDEO = "video"
+    const val TYPE_MODELS = "models"
 
     private fun typeDir(sceneDir: File, type: String): File =
         File(File(sceneDir, ASSETS_DIR), type)
@@ -82,8 +85,57 @@ object SceneAssetManager {
             TYPE_FONTS -> FONT_FILE
             TYPE_SOUNDS -> "sound.$ext"
             TYPE_VIDEO -> "video.$ext"
+            TYPE_MODELS -> MODEL_FILE
             else -> IMAGE_FILE
         }
+    }
+
+    /** Объект, который ссылается на другой ресурс (модель или спрайт), без копирования файла. */
+    fun addRef(sceneDir: File, type: String, name: String, key: String, value: String): Boolean {
+        if (isNameTaken(sceneDir, type, name)) return false
+        val parent = typeDir(sceneDir, type)
+        if (!parent.exists() && !parent.mkdirs()) return false
+        val dir = uniqueDir(parent, name)
+        if (!dir.mkdirs()) return false
+        return writeMeta(dir, JSONObject().apply {
+            put("id", UUID.randomUUID().toString())
+            put("name", name)
+            put("createdAt", System.currentTimeMillis())
+            put(key, value)
+        })
+    }
+
+    /** Меняет ссылку у ресурса; value = null снимает ссылку. */
+    fun setRef(sceneDir: File, type: String, id: String, key: String, value: String?): Boolean {
+        val dir = findById(sceneDir, type, id) ?: return false
+        val obj = readMeta(dir) ?: return false
+        if (value == null) obj.remove(key) else obj.put(key, value)
+        return writeMeta(dir, obj)
+    }
+
+    /** Текстура модели из файла: копируется в папку модели. */
+    fun setTextureFile(context: Context, sceneDir: File, modelId: String, uri: Uri): Boolean {
+        val dir = findById(sceneDir, TYPE_MODELS, modelId) ?: return false
+        return try {
+            val input = context.contentResolver.openInputStream(uri) ?: return false
+            input.use { src -> FileOutputStream(File(dir, TEXTURE_FILE)).use { out -> src.copyTo(out) } }
+            setRef(sceneDir, TYPE_MODELS, modelId, "textureSpriteId", null)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error saving texture", e)
+            false
+        }
+    }
+
+    /** Текстура модели из спрайтов: файл не копируется, хранится только ссылка. */
+    fun setTextureSprite(sceneDir: File, modelId: String, spriteId: String): Boolean {
+        val dir = findById(sceneDir, TYPE_MODELS, modelId) ?: return false
+        File(dir, TEXTURE_FILE).delete()
+        return setRef(sceneDir, TYPE_MODELS, modelId, "textureSpriteId", spriteId)
+    }
+
+    fun findSpriteImage(sceneDir: File, spriteId: String): String? {
+        val dir = findById(sceneDir, TYPE_SPRITES, spriteId) ?: return null
+        return File(dir, IMAGE_FILE).takeIf { it.exists() }?.absolutePath
     }
 
     fun isNameTaken(sceneDir: File, type: String, name: String, excludeId: String? = null): Boolean {
@@ -110,7 +162,8 @@ object SceneAssetManager {
                 id = obj.optString("id", dir.name),
                 name = obj.optString("name", dir.name),
                 imagePath = dir.listFiles { f -> f.isFile && f.name != ASSET_META && f.length() > 0 }
-                    ?.firstOrNull()?.absolutePath,
+                    ?.firstOrNull()?.absolutePath
+                    ?: obj.optString("spriteId", "").takeIf { it.isNotEmpty() }?.let { findSpriteImage(sceneDir, it) },
                 createdAt = obj.optLong("createdAt", dir.lastModified())
             )
         }.sortedByDescending { it.createdAt }

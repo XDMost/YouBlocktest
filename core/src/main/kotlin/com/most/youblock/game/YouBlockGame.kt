@@ -5,6 +5,15 @@ import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.Input
 import com.badlogic.gdx.files.FileHandle
 import com.badlogic.gdx.graphics.Color
+import com.badlogic.gdx.graphics.g3d.Environment
+import com.badlogic.gdx.graphics.g3d.Model
+import com.badlogic.gdx.graphics.g3d.ModelBatch
+import com.badlogic.gdx.graphics.g3d.ModelInstance
+import com.badlogic.gdx.graphics.g3d.attributes.ColorAttribute
+import com.badlogic.gdx.graphics.g3d.attributes.TextureAttribute
+import com.badlogic.gdx.graphics.g3d.environment.DirectionalLight
+import com.badlogic.gdx.graphics.g3d.loader.ObjLoader
+import com.badlogic.gdx.math.collision.BoundingBox
 import com.badlogic.gdx.graphics.PerspectiveCamera
 import com.badlogic.gdx.graphics.g2d.TextureRegion
 import com.badlogic.gdx.graphics.g3d.decals.CameraGroupStrategy
@@ -46,6 +55,7 @@ class YouBlockGame(
         // z больше 0 — дальше (меньше и темнее), z меньше 0 — ближе (крупнее)
         private const val FOCAL = 1000f
         private const val MAX_TEXTURE_SIDE = 1024
+        private const val MODEL_SIZE = 300f
         /** Угол обзора, при котором на плоскости z=0 видна высота мира в точности. */
         private const val FOV_DEG = 53.1301f
         private const val BASE_OBJECT_SIZE = 300f
@@ -74,6 +84,8 @@ class YouBlockGame(
     private lateinit var layout: GlyphLayout
     private lateinit var camera: PerspectiveCamera
     private lateinit var decalBatch: DecalBatch
+    private lateinit var modelBatch: ModelBatch
+    private lateinit var environment: Environment
     private lateinit var viewport: FitViewport
     private lateinit var uiCamera: OrthographicCamera
     private lateinit var uiViewport: FitViewport
@@ -90,16 +102,17 @@ class YouBlockGame(
     /** Подготовленная сцена: текстуры и размеры уже вычислены. */
     private class SceneRender(
         val scene: LoadedScene,
-        val textures: Array<Texture?>,
-        val widths: FloatArray,
-        val heights: FloatArray,
+        val textures: List<Texture>,
         val decals: List<Decal>,
+        val models: List<ModelInstance>,
+        val loadedModels: List<Model>,
+        val is3d: Boolean,
         val background: Color,
-        val title: String,
-        val order: IntArray
+        val title: String
     ) {
         fun dispose() {
-            for (t in textures) t?.dispose()
+            for (t in textures) t.dispose()
+            for (m in loadedModels) m.dispose()
         }
     }
 
@@ -109,6 +122,11 @@ class YouBlockGame(
         layout = GlyphLayout()
         font = createFont()
         Gdx.gl.glDisable(GL20.GL_DEPTH_TEST)
+        modelBatch = ModelBatch()
+        environment = Environment().apply {
+            set(ColorAttribute(ColorAttribute.AmbientLight, 0.55f, 0.55f, 0.55f, 1f))
+            add(DirectionalLight().set(0.75f, 0.75f, 0.75f, -0.4f, -1f, -0.6f))
+        }
         camera = PerspectiveCamera(FOV_DEG, LANDSCAPE_W, LANDSCAPE_H)
         decalBatch = DecalBatch(CameraGroupStrategy(camera))
         viewport = FitViewport(LANDSCAPE_W, LANDSCAPE_H, camera)
@@ -268,8 +286,16 @@ class YouBlockGame(
 
     private fun drawWorld(r: SceneRender) {
         camera.update()
-        for (d in r.decals) decalBatch.add(d)
-        decalBatch.flush()
+        if (r.is3d) {
+            Gdx.gl.glEnable(GL20.GL_DEPTH_TEST)
+            modelBatch.begin(camera)
+            for (m in r.models) modelBatch.render(m, environment)
+            modelBatch.end()
+            Gdx.gl.glDisable(GL20.GL_DEPTH_TEST)
+        } else {
+            for (d in r.decals) decalBatch.add(d)
+            decalBatch.flush()
+        }
     }
 
     private fun drawCoords() {
@@ -423,35 +449,63 @@ class YouBlockGame(
     // ---------- Подготовка сцен ----------
 
     private fun prepare(scene: LoadedScene): SceneRender {
-        val count = scene.objects.size
-        val textures = arrayOfNulls<Texture>(count)
-        val widths = FloatArray(count)
-        val heights = FloatArray(count)
-        val decals = ArrayList<Pair<Float, Decal>>(count)
+        val background = parseColor(scene.background) ?: DEFAULT_BACKGROUND
+        val title = "${scene.projectName} / ${scene.sceneName}"
+        return if (scene.mode == "3d") prepare3d(scene, background, title) else prepare2d(scene, background, title)
+    }
 
-        scene.objects.forEachIndexed { i, obj ->
-            val tex = obj.image?.let { loadTexture(it) }
-            textures[i] = tex
-            if (tex != null) {
-                val k = BASE_OBJECT_SIZE / maxOf(tex.width, tex.height)
-                widths[i] = tex.width * k * obj.scale
-                heights[i] = tex.height * k * obj.scale
-                val decal = Decal.newDecal(
-                    widths[i], heights[i], TextureRegion(tex),
-                    GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA
-                ).also { it.setPosition(obj.x, obj.y, obj.z) }
-                decals.add(obj.z to decal)
+    private fun prepare2d(scene: LoadedScene, background: Color, title: String): SceneRender {
+        val textures = ArrayList<Texture>()
+        val decals = ArrayList<Pair<Float, Decal>>()
+        for (obj in scene.objects) {
+            val tex = obj.image?.let { loadTexture(it) } ?: continue
+            textures.add(tex)
+            val k = BASE_OBJECT_SIZE / maxOf(tex.width, tex.height)
+            val w = tex.width * k * obj.scale
+            val h = tex.height * k * obj.scale
+            val decal = Decal.newDecal(w, h, TextureRegion(tex), GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA)
+            decal.setPosition(obj.x, obj.y, obj.z)
+            decals.add(obj.z to decal)
+        }
+        return SceneRender(
+            scene, textures, decals.sortedBy { it.first }.map { it.second },
+            emptyList(), emptyList(), false, background, title
+        )
+    }
+
+    /** Каждый объект 3D режима — OBJ модель, центрированная в (x, y, z) и приведённая к размеру MODEL_SIZE. */
+    private fun prepare3d(scene: LoadedScene, background: Color, title: String): SceneRender {
+        val textures = ArrayList<Texture>()
+        val models = ArrayList<ModelInstance>()
+        val loaded = ArrayList<Model>()
+        for (obj in scene.objects) {
+            val file = obj.modelFile ?: continue
+            try {
+                val model = ObjLoader().loadModel(file)
+                loaded.add(model)
+                obj.modelTexture?.let { tf ->
+                    loadTexture(tf)?.let { tex ->
+                        textures.add(tex)
+                        for (m in model.materials) m.set(TextureAttribute.createDiffuse(tex))
+                    }
+                }
+                val bb = BoundingBox()
+                model.calculateBoundingBox(bb)
+                val dim = bb.getDimensions(Vector3())
+                val center = bb.getCenter(Vector3())
+                val maxDim = maxOf(dim.x, maxOf(dim.y, dim.z)).coerceAtLeast(0.0001f)
+                val k = MODEL_SIZE / maxDim * obj.scale
+                val inst = ModelInstance(model)
+                inst.transform.idt()
+                    .translate(obj.x, obj.y, obj.z)
+                    .scale(k, k, k)
+                    .translate(-center.x, -center.y, -center.z)
+                models.add(inst)
+            } catch (e: Exception) {
+                // модель не загрузилась: объект пропускаем, остальная сцена работает
             }
         }
-
-        // Сортировка по глубине: сначала дальние, потом ближние
-        val order = (0 until count).sortedByDescending { scene.objects[it].z }.toIntArray()
-        val background = parseColor(scene.background) ?: DEFAULT_BACKGROUND
-        return SceneRender(
-            scene, textures, widths, heights, decals.sortedBy { it.first }.map { it.second }, background,
-            "${scene.projectName} / ${scene.sceneName}",
-            order
-        )
+        return SceneRender(scene, textures, emptyList(), models, loaded, true, background, title)
     }
 
     private fun loadTexture(file: FileHandle): Texture? {
@@ -510,6 +564,7 @@ class YouBlockGame(
         current?.dispose()
         if (::batch.isInitialized) batch.dispose()
         if (::decalBatch.isInitialized) decalBatch.dispose()
+        if (::modelBatch.isInitialized) modelBatch.dispose()
         if (::shapes.isInitialized) shapes.dispose()
         if (::font.isInitialized) font.dispose()
     }

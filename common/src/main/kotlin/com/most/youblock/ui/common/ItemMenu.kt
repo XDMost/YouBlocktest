@@ -22,13 +22,16 @@ enum class ItemAction(val labelKey: String) {
     COPY("action_copy"),
     RENAME("action_rename"),
     DELETE("action_delete"),
-    OPTIONS("action_options")
+    OPTIONS("action_options"),
+    TEXTURE("action_texture"),
+    PICK_SPRITE("action_pick_sprite")
 }
 
 @Composable
 fun ItemActionsButton(
     modifier: Modifier = Modifier,
     showOptions: Boolean = true,
+    extraAction: ItemAction? = null,
     onAction: (ItemAction) -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -62,7 +65,7 @@ fun ItemActionsButton(
             containerColor = cardBg,
             shape = RoundedCornerShape(12.dp)
         ) {
-            ItemAction.values().filter { showOptions || it != ItemAction.OPTIONS }.forEach { action ->
+            ItemAction.values().filter { isVisible(it, showOptions, extraAction) }.forEach { action ->
                 DropdownMenuItem(
                     text = {
                         Text(
@@ -176,4 +179,11 @@ fun DeleteItemDialog(
             }
         }
     )
+}
+
+/** Какие пункты показывать: «Опции» по флагу, дополнительное действие — только когда оно передано. */
+private fun isVisible(action: ItemAction, showOptions: Boolean, extra: ItemAction?): Boolean = when (action) {
+    ItemAction.OPTIONS -> showOptions
+    ItemAction.TEXTURE, ItemAction.PICK_SPRITE -> action == extra
+    else -> true
 }

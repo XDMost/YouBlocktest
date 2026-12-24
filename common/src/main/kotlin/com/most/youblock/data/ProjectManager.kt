@@ -349,6 +349,16 @@ object ProjectManager {
 
     fun getSceneDir(projectId: String, sceneId: String): File? = findSceneDir(projectId, sceneId)
 
+    fun getSceneMode(projectId: String, sceneId: String): String {
+        val dir = findSceneDir(projectId, sceneId) ?: return "2d"
+        return readMeta(dir, SCENE_META)?.optString("mode", "2d") ?: "2d"
+    }
+
+    fun setSceneMode(projectId: String, sceneId: String, mode: String): Boolean {
+        val dir = findSceneDir(projectId, sceneId) ?: return false
+        return updateMeta(dir, SCENE_META) { it.put("mode", mode) }
+    }
+
     fun renameScene(context: Context, projectId: String, sceneId: String, newName: String): Boolean {
         if (isSceneNameTaken(projectId, newName, sceneId)) return false
         val dir = findSceneDir(projectId, sceneId) ?: return false

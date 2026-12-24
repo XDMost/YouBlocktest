@@ -81,6 +81,11 @@ fun SceneEditor(
     var assetToDelete by remember { mutableStateOf<SceneAsset?>(null) }
     var fontToPreview by remember { mutableStateOf<SceneAsset?>(null) }
     var mediaToPreview by remember { mutableStateOf<SceneAsset?>(null) }
+    var sceneMode by remember { mutableStateOf(ProjectManager.getSceneMode(project.id, scene.id)) }
+    var modelPickerOpen by remember { mutableStateOf(false) }
+    var spriteTarget by remember { mutableStateOf<SceneAsset?>(null) }
+    var textureTarget by remember { mutableStateOf<SceneAsset?>(null) }
+    var textureFromSprite by remember { mutableStateOf(false) }
 
     val sceneDir = remember(project.id, scene.id) { ProjectManager.getSceneDir(project.id, scene.id) }
     val assetType: String? = when (activeTab) {
@@ -89,6 +94,7 @@ fun SceneEditor(
         "fonts" -> SceneAssetManager.TYPE_FONTS
         "sounds" -> SceneAssetManager.TYPE_SOUNDS
         "video" -> SceneAssetManager.TYPE_VIDEO
+        "models" -> SceneAssetManager.TYPE_MODELS
         else -> null
     }
 
@@ -105,6 +111,21 @@ fun SceneEditor(
     }
     val pickVideo = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) pendingImage = uri
+    }
+    val pickModel = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) pendingImage = uri
+    }
+    val pickTexture = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        val target = textureTarget
+        textureTarget = null
+        val dir = sceneDir
+        if (uri != null && target != null && dir != null) {
+            scope.launch {
+                val ok = withContext(Dispatchers.IO) { SceneAssetManager.setTextureFile(context, dir, target.id, uri) }
+                if (ok) refreshTick++
+                Toast.makeText(context, LanguageManager.get(if (ok) "options_saved" else "error_action"), Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     LaunchedEffect(activeTab, refreshTick) {
@@ -123,7 +144,8 @@ fun SceneEditor(
         "sprites" to LanguageManager.get("tab_sprites"),
         "sounds" to LanguageManager.get("tab_sounds"),
         "fonts" to LanguageManager.get("tab_fonts"),
-        "video" to LanguageManager.get("tab_video")
+        "video" to LanguageManager.get("tab_video"),
+        "models" to LanguageManager.get("tab_models")
     )
 
     val onPlus: () -> Unit = {
@@ -132,6 +154,10 @@ fun SceneEditor(
                 SceneAssetManager.TYPE_FONTS -> pickFont.launch("*/*")
                 SceneAssetManager.TYPE_SOUNDS -> pickSound.launch("audio/*")
                 SceneAssetManager.TYPE_VIDEO -> pickVideo.launch("video/*")
+                SceneAssetManager.TYPE_MODELS -> pickModel.launch("*/*")
+                SceneAssetManager.TYPE_OBJECTS -> {
+                    if (sceneMode == "3d") modelPickerOpen = true else pickImage.launch("image/*")
+                }
                 else -> pickImage.launch("image/*")
             }
         } else {
@@ -161,6 +187,8 @@ fun SceneEditor(
                 ItemAction.RENAME -> assetToRename = asset
                 ItemAction.DELETE -> assetToDelete = asset
                 ItemAction.OPTIONS -> Toast.makeText(context, LanguageManager.get("options_soon"), Toast.LENGTH_SHORT).show()
+                ItemAction.TEXTURE -> textureTarget = asset
+                ItemAction.PICK_SPRITE -> spriteTarget = asset
             }
         }
     }
@@ -178,6 +206,7 @@ fun SceneEditor(
                     SceneAssetManager.TYPE_FONTS -> "new_font_title"
                     SceneAssetManager.TYPE_SOUNDS -> "new_sound_title"
                     SceneAssetManager.TYPE_VIDEO -> "new_video_title"
+                    SceneAssetManager.TYPE_MODELS -> "new_model_title"
                     else -> "new_object_title"
                 }
             ),
@@ -270,6 +299,102 @@ fun SceneEditor(
         }
     }
 
+    // ---------- Выбор 3D модели для объекта (режим 3D) ----------
+    if (modelPickerOpen) {
+        val modelItems = remember { sceneDir?.let { SceneAssetManager.load(it, SceneAssetManager.TYPE_MODELS) } ?: emptyList() }
+        AssetPickerDialog(
+            title = LanguageManager.get("pick_model_title"),
+            items = modelItems,
+            emptyText = LanguageManager.get("no_models"),
+            onPick = { m ->
+                modelPickerOpen = false
+                val dir = sceneDir
+                if (dir != null) {
+                    scope.launch {
+                        val ok = withContext(Dispatchers.IO) {
+                            SceneAssetManager.addRef(dir, SceneAssetManager.TYPE_OBJECTS, m.name, "modelId", m.id)
+                        }
+                        if (ok) refreshTick++
+                        Toast.makeText(context, LanguageManager.get(if (ok) "options_saved" else "error_action"), Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
+            onDismiss = { modelPickerOpen = false }
+        )
+    }
+
+    // ---------- Выбор спрайта для 2D объекта ----------
+    spriteTarget?.let { target ->
+        val spriteItems = remember(target.id) { sceneDir?.let { SceneAssetManager.load(it, SceneAssetManager.TYPE_SPRITES) } ?: emptyList() }
+        AssetPickerDialog(
+            title = LanguageManager.get("pick_sprite_title"),
+            items = spriteItems,
+            emptyText = LanguageManager.get("no_sprites"),
+            onPick = { sprite ->
+                spriteTarget = null
+                val dir = sceneDir
+                if (dir != null) {
+                    scope.launch {
+                        val ok = withContext(Dispatchers.IO) {
+                            SceneAssetManager.setRef(dir, SceneAssetManager.TYPE_OBJECTS, target.id, "spriteId", sprite.id)
+                        }
+                        if (ok) refreshTick++
+                    }
+                }
+            },
+            onDismiss = { spriteTarget = null },
+            clearText = LanguageManager.get("clear_ref"),
+            onClear = {
+                spriteTarget = null
+                val dir = sceneDir
+                if (dir != null) {
+                    scope.launch {
+                        val ok = withContext(Dispatchers.IO) {
+                            SceneAssetManager.setRef(dir, SceneAssetManager.TYPE_OBJECTS, target.id, "spriteId", null)
+                        }
+                        if (ok) refreshTick++
+                    }
+                }
+            }
+        )
+    }
+
+    // ---------- Текстура модели: файл или спрайт ----------
+    textureTarget?.let { target ->
+        if (!textureFromSprite) {
+            TextureChoiceDialog(
+                modelName = target.name,
+                onFile = { pickTexture.launch("image/*") },
+                onSprite = { textureFromSprite = true },
+                onDismiss = { textureTarget = null }
+            )
+        } else {
+            val spriteItems = remember(target.id) { sceneDir?.let { SceneAssetManager.load(it, SceneAssetManager.TYPE_SPRITES) } ?: emptyList() }
+            AssetPickerDialog(
+                title = LanguageManager.get("pick_sprite_title"),
+                items = spriteItems,
+                emptyText = LanguageManager.get("no_sprites"),
+                onPick = { sprite ->
+                    textureTarget = null
+                    textureFromSprite = false
+                    val dir = sceneDir
+                    if (dir != null) {
+                        scope.launch {
+                            val ok = withContext(Dispatchers.IO) {
+                                SceneAssetManager.setTextureSprite(dir, target.id, sprite.id)
+                            }
+                            if (ok) refreshTick++
+                        }
+                    }
+                },
+                onDismiss = {
+                    textureFromSprite = false
+                    textureTarget = null
+                }
+            )
+        }
+    }
+
     // ---------- Общие элементы ----------
 
     val backButton: @Composable () -> Unit = {
@@ -307,6 +432,10 @@ fun SceneEditor(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(start = 16.dp).weight(1f)
             )
+            ModeToggle(mode = sceneMode) { m ->
+                sceneMode = m
+                ProjectManager.setSceneMode(project.id, scene.id, m)
+            }
         }
     }
 
@@ -394,6 +523,7 @@ fun SceneEditor(
                                 SceneAssetManager.TYPE_FONTS -> "no_fonts"
                                 SceneAssetManager.TYPE_SOUNDS -> "no_sounds"
                                 SceneAssetManager.TYPE_VIDEO -> "no_video"
+                                SceneAssetManager.TYPE_MODELS -> "no_models"
                                 else -> "no_objects"
                             }
                         ),
@@ -403,6 +533,17 @@ fun SceneEditor(
                         textAlign = TextAlign.Center,
                         modifier = Modifier.padding(horizontal = 32.dp)
                     )
+                }
+                assetType == SceneAssetManager.TYPE_OBJECTS && sceneMode == "3d" -> {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(assets, key = { it.id }) { asset ->
+                            ModelRow(name = asset.name, onAction = { action -> onAssetAction(asset, action) })
+                        }
+                    }
                 }
                 assetType == SceneAssetManager.TYPE_FONTS -> {
                     LazyColumn(
@@ -414,6 +555,21 @@ fun SceneEditor(
                             FontRow(
                                 asset = asset,
                                 onPreview = { fontToPreview = asset },
+                                onAction = { action -> onAssetAction(asset, action) }
+                            )
+                        }
+                    }
+                }
+                assetType == SceneAssetManager.TYPE_MODELS -> {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(assets, key = { it.id }) { asset ->
+                            ModelRow(
+                                name = asset.name,
+                                extra = ItemAction.TEXTURE,
                                 onAction = { action -> onAssetAction(asset, action) }
                             )
                         }
@@ -489,6 +645,7 @@ fun SceneEditor(
                                 }
                                 ItemActionsButton(
                                     showOptions = false,
+                                    extraAction = if (assetType == SceneAssetManager.TYPE_OBJECTS) ItemAction.PICK_SPRITE else null,
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
                                         .padding(4.dp)
