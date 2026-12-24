@@ -77,3 +77,4 @@ model_choice_title=Добавить 3D объект
 model_from_files=Из файлов
 model_from_library=Взять добавленную
 action_remove_texture=Удалить текстуру
+model_in_use=Модель используется в объектах, удалить нельзя

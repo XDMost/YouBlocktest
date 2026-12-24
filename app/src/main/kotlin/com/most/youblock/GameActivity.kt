@@ -21,6 +21,7 @@ import java.io.File
 class GameActivity : AndroidApplication() {
 
     private var forcedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+    private lateinit var glView: View
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -43,8 +44,13 @@ class GameActivity : AndroidApplication() {
             useImmersiveMode = true
         }
 
-        val game = YouBlockGame(listOfNotNull(scene), { finish() }, true)
-        val glView = initializeForView(game, config)
+        glView = initializeForView(
+            YouBlockGame(listOfNotNull(scene), { finish() }, true) {
+                // Показываем игру сразу после первого кадра, без фиксированной задержки
+                runOnUiThread { glView.visibility = View.VISIBLE }
+            },
+            config
+        )
 
         window.setBackgroundDrawable(ColorDrawable(0xFF000000.toInt()))
         val root = FrameLayout(this)
@@ -57,9 +63,8 @@ class GameActivity : AndroidApplication() {
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         )
         setContentView(root)
-        // Скрываем игровой вид на время поворота и первых кадров, чтобы не было вспышки
+        // Скрываем игровой вид до первого кадра, чтобы не было вспышки
         glView.visibility = View.INVISIBLE
-        glView.postDelayed({ glView.visibility = View.VISIBLE }, 400)
     }
 
     override fun finish() {

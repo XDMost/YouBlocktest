@@ -47,7 +47,8 @@ import kotlin.math.abs
 class YouBlockGame(
     private val scenes: List<LoadedScene>,
     private val onExit: () -> Unit = { Gdx.app.exit() },
-    private val externalMenu: Boolean = false
+    private val externalMenu: Boolean = false,
+    private val onReady: () -> Unit = {}
 ) : ApplicationAdapter() {
 
     companion object {
@@ -103,6 +104,7 @@ class YouBlockGame(
     private var menuAnim = 0f           // 0 — закрыто, 1 — открыто
     private var showCoords = false
     private var lastError: String? = null
+    private var readyNotified = false
 
     /** Подготовленная сцена: текстуры и размеры уже вычислены. */
     private class SceneRender(
@@ -173,6 +175,10 @@ class YouBlockGame(
 
         uiViewport.apply()
         drawUi(r?.title ?: "Сцены не найдены")
+        if (!readyNotified) {
+            readyNotified = true
+            onReady()
+        }
     }
 
     // ---------- Анимация меню ----------

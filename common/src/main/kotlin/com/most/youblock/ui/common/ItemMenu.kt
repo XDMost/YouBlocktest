@@ -150,6 +150,8 @@ fun RenameItemDialog(
 @Composable
 fun DeleteItemDialog(
     name: String,
+    warning: String? = null,
+    confirmEnabled: Boolean = true,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit
 ) {
@@ -167,11 +169,25 @@ fun DeleteItemDialog(
             Text(LanguageManager.get("delete_title"), color = textPrimary, fontFamily = titleFont)
         },
         text = {
-            Text("\"$name\". ${LanguageManager.get("delete_message")}", color = textSecondary, fontFamily = buttonFont)
+            Column {
+                Text(
+                    "\"$name\". ${LanguageManager.get("delete_message")}",
+                    color = textSecondary,
+                    fontFamily = buttonFont
+                )
+                if (warning != null) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(warning, color = danger, fontSize = 14.sp, fontFamily = buttonFont)
+                }
+            }
         },
         confirmButton = {
-            TextButton(onClick = onConfirm) {
-                Text(LanguageManager.get("action_delete"), color = danger, fontFamily = buttonFont)
+            TextButton(onClick = onConfirm, enabled = confirmEnabled) {
+                Text(
+                    LanguageManager.get("action_delete"),
+                    color = if (confirmEnabled) danger else textSecondary,
+                    fontFamily = buttonFont
+                )
             }
         },
         dismissButton = {

@@ -282,8 +282,24 @@ object SceneAssetManager {
         return writeMeta(dir, obj)
     }
 
+    /** Имена объектов, которые ссылаются на модель из библиотеки. */
+    fun objectsUsingModel(sceneDir: File, modelId: String): List<String> {
+        val dirs = typeDir(sceneDir, TYPE_OBJECTS).listFiles { f -> f.isDirectory } ?: return emptyList()
+        return dirs.mapNotNull { d ->
+            readMeta(d)?.takeIf { it.optString("modelId") == modelId }?.optString("name", d.name)
+        }
+    }
+
+    /** Есть ли объекты, которые ссылаются на модель из библиотеки. */
+    fun isModelUsed(sceneDir: File, modelId: String): Boolean {
+        val dirs = typeDir(sceneDir, TYPE_OBJECTS).listFiles { f -> f.isDirectory } ?: return false
+        return dirs.any { readMeta(it)?.optString("modelId") == modelId }
+    }
+
     fun delete(sceneDir: File, type: String, id: String): Boolean {
         val dir = findById(sceneDir, type, id) ?: return false
+        // Модель из библиотеки, на которую есть ссылки, не удаляем: объекты перестанут её показывать
+        if (type == TYPE_MODELS && isModelUsed(sceneDir, id)) return false
         val parent = typeDir(sceneDir, type)
         return isInside(dir, parent) && dir.deleteRecursively()
     }

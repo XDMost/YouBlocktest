@@ -287,8 +287,15 @@ fun SceneEditor(
     assetToDelete?.let { target ->
         val dir = sceneDir
         val type = assetType
+        val usedBy = if (dir != null && type == SceneAssetManager.TYPE_MODELS) {
+            SceneAssetManager.objectsUsingModel(dir, target.id)
+        } else {
+            emptyList()
+        }
         DeleteItemDialog(
             name = target.name,
+            warning = if (usedBy.isEmpty()) null else LanguageManager.get("model_in_use") + ": " + usedBy.joinToString(", "),
+            confirmEnabled = usedBy.isEmpty(),
             onDismiss = { assetToDelete = null },
             onConfirm = {
                 assetToDelete = null
