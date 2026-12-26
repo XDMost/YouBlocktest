@@ -1479,6 +1479,28 @@ object BrickCatalog {
             )
         ),
         BrickTypeDef(
+            typeId = "slide",
+            category = BrickCategory.PHYSICS,
+            shape = BrickShape.STACK,
+            templateRu = "Скользить {target}: трение {friction}",
+            templateEn = "Slide {target}: friction {friction}",
+            params = listOf(
+                BrickParamDef("target", "Объект", "Object", BrickParamType.OBJECT, "Себя"),
+                BrickParamDef("friction", "Трение (0 = скольжение)", "Friction (0 = slide)", BrickParamType.NUMBER, "0")
+            )
+        ),
+        BrickTypeDef(
+            typeId = "bounce_back",
+            category = BrickCategory.PHYSICS,
+            shape = BrickShape.STACK,
+            templateRu = "Отскакивать {target}: упругость {bounce}",
+            templateEn = "Bounce back {target}: bounce {bounce}",
+            params = listOf(
+                BrickParamDef("target", "Объект", "Object", BrickParamType.OBJECT, "Себя"),
+                BrickParamDef("bounce", "Упругость (0..1)", "Bounce (0..1)", BrickParamType.NUMBER, "0.9")
+            )
+        ),
+        BrickTypeDef(
             typeId = "stop_physics",
             category = BrickCategory.PHYSICS,
             shape = BrickShape.STACK,
@@ -1697,6 +1719,8 @@ object BrickCatalog {
             replaceDefaultTarget("add_impulse"),
             replaceDefaultTarget("set_bounce"),
             replaceDefaultTarget("set_friction"),
+            replaceDefaultTarget("slide"),
+            replaceDefaultTarget("bounce_back"),
             replaceDefaultTarget("stop_physics")
         ).toMap()
     }

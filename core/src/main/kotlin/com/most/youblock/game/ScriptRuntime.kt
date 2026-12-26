@@ -1778,6 +1778,28 @@ class ScriptEngine(
                 }
                 fiber.pc++
             }
+            "slide" -> {
+                val f = evalNumber(obj, brick.str("friction", "0"), 0f).coerceIn(0f, 1f)
+                val rawTarget = brick.str("target")
+                val targets = resolvePhysicsTargets(obj, rawTarget)
+                if (targets.isEmpty()) {
+                    queuePendingPhysicsIfNamed(rawTarget) { it.friction = f }
+                } else {
+                    for (t in targets) t.friction = f
+                }
+                fiber.pc++
+            }
+            "bounce_back" -> {
+                val b = evalNumber(obj, brick.str("bounce", "0.9"), 0.9f).coerceIn(0f, 1f)
+                val rawTarget = brick.str("target")
+                val targets = resolvePhysicsTargets(obj, rawTarget)
+                if (targets.isEmpty()) {
+                    queuePendingPhysicsIfNamed(rawTarget) { it.bounce = b }
+                } else {
+                    for (t in targets) t.bounce = b
+                }
+                fiber.pc++
+            }
             "stop_physics" -> {
                 val rawTarget = brick.str("target")
                 val targets = resolvePhysicsTargets(obj, rawTarget)
