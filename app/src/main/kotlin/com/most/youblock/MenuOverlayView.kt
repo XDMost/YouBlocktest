@@ -52,8 +52,11 @@ class MenuOverlayView(context: Context) : View(context) {
     private val margin get() = dp(14f)
     private val radius get() = dp(14f)
 
+    private fun isHorizontal(): Boolean = width > height
     private fun mainCx() = width - margin - mainHalf
     private fun mainCy() = margin + mainHalf
+    private fun subCx(i: Int) = if (isHorizontal()) mainCx() - gap * i else mainCx()
+    private fun subCy(i: Int) = if (isHorizontal()) mainCy() else mainCy() + gap * i
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
@@ -61,30 +64,45 @@ class MenuOverlayView(context: Context) : View(context) {
         val cy = mainCy()
         val e = smooth(progress)
         if (progress > 0.001f) drawPanel(canvas, cx, cy, e)
-        for (i in 1..4) {
+        for (i in 1..5) {
             val s = itemScale(i)
-            if (s > 0.001f) drawSubItem(canvas, cx, cy + gap * i, s, i)
+            if (s > 0.001f) drawSubItem(canvas, subCx(i), subCy(i), s, i)
         }
         drawMainButton(canvas, cx, cy, e)
     }
 
     // ---------- Отрисовка ----------
 
-    /** Панель вырастает вниз от главной кнопки. */
+    /** Панель вырастает влево в горизонтальном режиме и вниз — в вертикальном. */
     private fun drawPanel(c: Canvas, cx: Float, cy: Float, e: Float) {
         val half = dp(31f)
-        val top = cy - mainHalf
-        val fullBottom = cy + gap * 4 + subHalf + dp(12f)
-        val bottom = top + (fullBottom - top) * e
-        val r = minOf(dp(20f), (bottom - top) / 2f).coerceAtLeast(0f)
-        rect.set(cx - half, top, cx + half, bottom)
-        fillP.setShadowLayer(dp(10f), 0f, dp(5f), colorShadow)
-        fillP.color = colorPanel
-        c.drawRoundRect(rect, r, r, fillP)
-        fillP.clearShadowLayer()
-        strokeP.color = colorBorder
-        strokeP.strokeWidth = dp(1f)
-        c.drawRoundRect(rect, r, r, strokeP)
+        if (isHorizontal()) {
+            val right = cx + mainHalf
+            val fullLeft = cx - gap * 5 - subHalf - dp(12f)
+            val left = right - (right - fullLeft) * e
+            val r = minOf(dp(20f), (right - left) / 2f).coerceAtLeast(0f)
+            rect.set(left, cy - half, right, cy + half)
+            fillP.setShadowLayer(dp(10f), 0f, dp(5f), colorShadow)
+            fillP.color = colorPanel
+            c.drawRoundRect(rect, r, r, fillP)
+            fillP.clearShadowLayer()
+            strokeP.color = colorBorder
+            strokeP.strokeWidth = dp(1f)
+            c.drawRoundRect(rect, r, r, strokeP)
+        } else {
+            val top = cy - mainHalf
+            val fullBottom = cy + gap * 5 + subHalf + dp(12f)
+            val bottom = top + (fullBottom - top) * e
+            val r = minOf(dp(20f), (bottom - top) / 2f).coerceAtLeast(0f)
+            rect.set(cx - half, top, cx + half, bottom)
+            fillP.setShadowLayer(dp(10f), 0f, dp(5f), colorShadow)
+            fillP.color = colorPanel
+            c.drawRoundRect(rect, r, r, fillP)
+            fillP.clearShadowLayer()
+            strokeP.color = colorBorder
+            strokeP.strokeWidth = dp(1f)
+            c.drawRoundRect(rect, r, r, strokeP)
+        }
     }
 
     /** Карточка: заливка, тонкая рамка, опциональная тень. */
@@ -161,6 +179,19 @@ class MenuOverlayView(context: Context) : View(context) {
             c.drawLine(cx, cy - h, cx + tip, cy - h + tip, iconP)
             c.drawLine(cx, cy + h, cx - tip, cy + h - tip, iconP)
             c.drawLine(cx, cy + h, cx + tip, cy + h - tip, iconP)
+        } else if (i == 4) {
+            // Хитбоксы: синий (статичный) и красный (динамичный) контуры
+            val active = GameMenuBridge.showHitboxes
+            drawCard(c, cx, cy, half, if (active) colorText else colorCard, shadow = false)
+            val s1 = dp(8f) * s
+            val s2 = dp(4.5f) * s
+            iconP.strokeWidth = dp(2.2f)
+            iconP.color = 0xFF3390FF.toInt()
+            rect.set(cx - s1, cy - s1, cx + s1 * 0.45f, cy + s1 * 0.45f)
+            c.drawRect(rect, iconP)
+            iconP.color = 0xFFFF3D3D.toInt()
+            rect.set(cx - s2 * 0.35f, cy - s2 * 0.35f, cx + s1, cy + s1)
+            c.drawRect(rect, iconP)
         } else {
             // Выход обратно: стрелка влево
             drawCard(c, cx, cy, half, colorCard, shadow = false)
@@ -223,22 +254,27 @@ class MenuOverlayView(context: Context) : View(context) {
         if (!open) return false
 
         val hit = subHalf + dp(8f)
-        if (itemScale(1) > 0.5f && dist(x, y, cx, cy + gap) <= hit) {
+        if (itemScale(1) > 0.5f && dist(x, y, subCx(1), subCy(1)) <= hit) {
             GameMenuBridge.showCoords = !GameMenuBridge.showCoords
             invalidate()
             return true
         }
-        if (itemScale(2) > 0.5f && dist(x, y, cx, cy + gap * 2) <= hit) {
+        if (itemScale(2) > 0.5f && dist(x, y, subCx(2), subCy(2)) <= hit) {
             GameMenuBridge.showDebug = !GameMenuBridge.showDebug
             invalidate()
             return true
         }
-        if (itemScale(3) > 0.5f && dist(x, y, cx, cy + gap * 3) <= hit) {
+        if (itemScale(3) > 0.5f && dist(x, y, subCx(3), subCy(3)) <= hit) {
             GameMenuBridge.freeCamera = !GameMenuBridge.freeCamera
             invalidate()
             return true
         }
-        if (itemScale(4) > 0.5f && dist(x, y, cx, cy + gap * 4) <= hit) {
+        if (itemScale(4) > 0.5f && dist(x, y, subCx(4), subCy(4)) <= hit) {
+            GameMenuBridge.showHitboxes = !GameMenuBridge.showHitboxes
+            invalidate()
+            return true
+        }
+        if (itemScale(5) > 0.5f && dist(x, y, subCx(5), subCy(5)) <= hit) {
             GameMenuBridge.freeCamera = false
             (context as? Activity)?.finish()
             return true

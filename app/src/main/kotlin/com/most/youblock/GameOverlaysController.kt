@@ -35,6 +35,9 @@ class GameOverlaysController(
     private var lastVideoPath = ""
     private var running = false
     private var suppressingText = false
+    private val soundPlayer = SoundEffectPlayer(context) { err ->
+        GameMenuBridge.lastAudioError = err
+    }
 
     private val tick = object : Runnable {
         override fun run() {
@@ -43,6 +46,16 @@ class GameOverlaysController(
             syncVideo()
             handler.postDelayed(this, 60L)
         }
+    }
+
+    private val playSoundCb: (String, Float) -> Unit = { path, vol -> soundPlayer.play(path, vol) }
+    private val stopSoundsCb: () -> Unit = { soundPlayer.stopAll() }
+    private val setVolumeCb: (Float) -> Unit = { vol -> soundPlayer.setVolume(vol) }
+
+    init {
+        GameMenuBridge.onPlaySound = playSoundCb
+        GameMenuBridge.onStopSounds = stopSoundsCb
+        GameMenuBridge.onSetVolume = setVolumeCb
     }
 
     fun start() {
@@ -58,6 +71,10 @@ class GameOverlaysController(
 
     fun dispose() {
         stop()
+        if (GameMenuBridge.onPlaySound === playSoundCb) GameMenuBridge.onPlaySound = null
+        if (GameMenuBridge.onStopSounds === stopSoundsCb) GameMenuBridge.onStopSounds = null
+        if (GameMenuBridge.onSetVolume === setVolumeCb) GameMenuBridge.onSetVolume = null
+        soundPlayer.dispose()
         for (v in fieldViews.values) {
             container.removeView(v)
         }

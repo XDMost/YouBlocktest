@@ -61,8 +61,8 @@ enum class BrickCategory(
         id = "data",
         titleRu = "Данные",
         titleEn = "Data",
-        descRu = "Переменные и значения",
-        descEn = "Variables and values",
+        descRu = "Переменные и текст",
+        descEn = "Variables and text",
         colorHex = 0xFFD94F57,
         borderHex = 0xFFB03A41
     ),
@@ -70,8 +70,8 @@ enum class BrickCategory(
         id = "three_d",
         titleRu = "3D и Камера",
         titleEn = "3D & Camera",
-        descRu = "Добавление 3D-моделей и управление камерой",
-        descEn = "Spawn 3D models and control camera",
+        descRu = "Движение, поворот, размер и камера",
+        descEn = "Move, rotate, size and control camera",
         colorHex = 0xFF2B7A9B,
         borderHex = 0xFF1E5770
     ),
@@ -110,23 +110,34 @@ enum class BrickCategory(
         descEn = "Gravity, velocity, impulse, bounce",
         colorHex = 0xFF5C6BC0,
         borderHex = 0xFF3F4EA3
+    ),
+    LIGHT(
+        id = "light",
+        titleRu = "Свет",
+        titleEn = "Light",
+        descRu = "Точечный, направленный и общий свет",
+        descEn = "Point, directional and ambient lights",
+        colorHex = 0xFFD4A017,
+        borderHex = 0xFFA67C10
     );
 
     fun title(isEn: Boolean): String = if (isEn) titleEn else titleRu
     fun desc(isEn: Boolean): String = if (isEn) descEn else descRu
 }
 
-/** Подкатегории внутри раздела «3D и Камера». */
+/** Подкатегории внутри разделов «3D и Камера» и «Данные». */
 enum class BrickSubcategory(
     val id: String,
     val titleRu: String,
     val titleEn: String,
-    val colorHex: Long
+    val colorHex: Long,
+    val category: BrickCategory = BrickCategory.THREE_D
 ) {
-    MODELS_SHAPES("models_shapes", "Модели и фигуры", "Models & Shapes", 0xFF2B7A9B),
-    TRANSFORM("transform", "Движение и поворот", "Move & Rotate", 0xFF3E84E5),
-    CAMERA("camera", "Камера", "Camera", 0xFF1F9D8B),
-    SIZE_COLOR("size_color", "Размер и цвет", "Size & Color", 0xFF43A047);
+    TRANSFORM("transform", "Движение и поворот", "Move & Rotate", 0xFF3E84E5, BrickCategory.THREE_D),
+    CAMERA("camera", "Камера", "Camera", 0xFF1F9D8B, BrickCategory.THREE_D),
+    SIZE_COLOR("size_color", "Размер и цвет", "Size & Color", 0xFF43A047, BrickCategory.THREE_D),
+    VARIABLES("variables", "Переменные", "Variables", 0xFFD94F57, BrickCategory.DATA),
+    TEXT("text", "Текст", "Text", 0xFF1F9D8B, BrickCategory.DATA);
 
     fun title(isEn: Boolean): String = if (isEn) titleEn else titleRu
 }
@@ -627,13 +638,77 @@ object BrickCatalog {
             )
         ),
         BrickTypeDef(
-            typeId = "set_text",
+            typeId = "go_to_front_layer",
             category = BrickCategory.LOOKS,
             shape = BrickShape.STACK,
-            templateRu = "Задать текст {text}",
-            templateEn = "Set text {text}",
+            templateRu = "На передний план",
+            templateEn = "Go to front layer",
+            sceneMode = BrickSceneMode.ONLY_2D
+        ),
+        BrickTypeDef(
+            typeId = "go_to_back_layer",
+            category = BrickCategory.LOOKS,
+            shape = BrickShape.STACK,
+            templateRu = "На задний план",
+            templateEn = "Go to back layer",
+            sceneMode = BrickSceneMode.ONLY_2D
+        ),
+        BrickTypeDef(
+            typeId = "change_layer",
+            category = BrickCategory.LOOKS,
+            shape = BrickShape.STACK,
+            templateRu = "Изменить слой на {delta}",
+            templateEn = "Change layer by {delta}",
             params = listOf(
-                BrickParamDef("text", "Текст", "Text", BrickParamType.TEXT, "Текст")
+                BrickParamDef("delta", "Смещение слоя", "Layer delta", BrickParamType.NUMBER, "1")
+            ),
+            sceneMode = BrickSceneMode.ONLY_2D
+        ),
+        BrickTypeDef(
+            typeId = "set_layer",
+            category = BrickCategory.LOOKS,
+            shape = BrickShape.STACK,
+            templateRu = "Задать слой {layer}",
+            templateEn = "Set layer to {layer}",
+            params = listOf(
+                BrickParamDef("layer", "Слой", "Layer", BrickParamType.NUMBER, "0")
+            ),
+            sceneMode = BrickSceneMode.ONLY_2D
+        ),
+        BrickTypeDef(
+            typeId = "set_sky",
+            category = BrickCategory.LOOKS,
+            shape = BrickShape.STACK,
+            templateRu = "Задать небо {mode}: {color} / {image}",
+            templateEn = "Set sky {mode}: {color} / {image}",
+            params = listOf(
+                BrickParamDef(
+                    key = "mode",
+                    labelRu = "Режим",
+                    labelEn = "Mode",
+                    type = BrickParamType.CHOICE,
+                    defaultValue = "цвет",
+                    choicesRu = listOf("цвет", "изображение"),
+                    choicesEn = listOf("color", "image")
+                ),
+                BrickParamDef(
+                    key = "color",
+                    labelRu = "Цвет",
+                    labelEn = "Color",
+                    type = BrickParamType.CHOICE,
+                    defaultValue = "небо",
+                    choicesRu = listOf(
+                        "небо", "закат", "ночь", "голубой", "синий", "белый",
+                        "красный", "зелёный", "жёлтый", "оранжевый", "фиолетовый",
+                        "розовый", "серый", "чёрный"
+                    ),
+                    choicesEn = listOf(
+                        "sky", "sunset", "night", "cyan", "blue", "white",
+                        "red", "green", "yellow", "orange", "purple",
+                        "pink", "gray", "black"
+                    )
+                ),
+                BrickParamDef("image", "Изображение", "Image", BrickParamType.LOOK, "Образ 1")
             )
         ),
 
@@ -676,7 +751,7 @@ object BrickCatalog {
             )
         ),
 
-        // ---------- Данные (Data) ----------
+        // ---------- Данные (Data): Переменные и Текст ----------
         BrickTypeDef(
             typeId = "set_var",
             category = BrickCategory.DATA,
@@ -686,7 +761,8 @@ object BrickCatalog {
             params = listOf(
                 BrickParamDef("name", "Переменная", "Variable", BrickParamType.VARIABLE, "счёт"),
                 BrickParamDef("value", "Значение", "Value", BrickParamType.TEXT, "0")
-            )
+            ),
+            subcategory = BrickSubcategory.VARIABLES
         ),
         BrickTypeDef(
             typeId = "change_var",
@@ -697,7 +773,8 @@ object BrickCatalog {
             params = listOf(
                 BrickParamDef("name", "Переменная", "Variable", BrickParamType.VARIABLE, "счёт"),
                 BrickParamDef("delta", "Значение", "Delta", BrickParamType.NUMBER, "1")
-            )
+            ),
+            subcategory = BrickSubcategory.VARIABLES
         ),
         BrickTypeDef(
             typeId = "show_var",
@@ -709,7 +786,8 @@ object BrickCatalog {
                 BrickParamDef("name", "Переменная", "Variable", BrickParamType.VARIABLE, "счёт"),
                 BrickParamDef("x", "X", "X", BrickParamType.NUMBER, "0"),
                 BrickParamDef("y", "Y", "Y", BrickParamType.NUMBER, "200")
-            )
+            ),
+            subcategory = BrickSubcategory.VARIABLES
         ),
         BrickTypeDef(
             typeId = "hide_var",
@@ -719,7 +797,8 @@ object BrickCatalog {
             templateEn = "Hide variable {name}",
             params = listOf(
                 BrickParamDef("name", "Переменная", "Variable", BrickParamType.VARIABLE, "счёт")
-            )
+            ),
+            subcategory = BrickSubcategory.VARIABLES
         ),
         BrickTypeDef(
             typeId = "set_var_pos",
@@ -731,7 +810,8 @@ object BrickCatalog {
                 BrickParamDef("name", "Переменная", "Variable", BrickParamType.VARIABLE, "счёт"),
                 BrickParamDef("x", "X", "X", BrickParamType.NUMBER, "0"),
                 BrickParamDef("y", "Y", "Y", BrickParamType.NUMBER, "200")
-            )
+            ),
+            subcategory = BrickSubcategory.VARIABLES
         ),
         BrickTypeDef(
             typeId = "set_var_size",
@@ -742,7 +822,8 @@ object BrickCatalog {
             params = listOf(
                 BrickParamDef("name", "Переменная", "Variable", BrickParamType.VARIABLE, "счёт"),
                 BrickParamDef("size", "Размер", "Size", BrickParamType.NUMBER, "28")
-            )
+            ),
+            subcategory = BrickSubcategory.VARIABLES
         ),
         BrickTypeDef(
             typeId = "set_var_font",
@@ -753,72 +834,87 @@ object BrickCatalog {
             params = listOf(
                 BrickParamDef("name", "Переменная", "Variable", BrickParamType.VARIABLE, "счёт"),
                 BrickParamDef("font", "Шрифт", "Font", BrickParamType.FONT, "По умолчанию")
-            )
+            ),
+            subcategory = BrickSubcategory.VARIABLES
         ),
         BrickTypeDef(
-            typeId = "set_var_text",
+            typeId = "set_text",
             category = BrickCategory.DATA,
             shape = BrickShape.STACK,
-            templateRu = "Задать текст {name}: {text}",
-            templateEn = "Set text of {name}: {text}",
+            templateRu = "Задать текст {text}",
+            templateEn = "Set text {text}",
             params = listOf(
-                BrickParamDef("name", "Переменная", "Variable", BrickParamType.VARIABLE, "счёт"),
-                BrickParamDef("text", "Текст", "Text", BrickParamType.TEXT, "Счёт:")
-            )
+                BrickParamDef("text", "Текст", "Text", BrickParamType.TEXT, "Текст")
+            ),
+            subcategory = BrickSubcategory.TEXT
+        ),
+        BrickTypeDef(
+            typeId = "change_text",
+            category = BrickCategory.DATA,
+            shape = BrickShape.STACK,
+            templateRu = "Добавить к тексту {text}",
+            templateEn = "Append to text {text}",
+            params = listOf(
+                BrickParamDef("text", "Текст", "Text", BrickParamType.TEXT, "!")
+            ),
+            subcategory = BrickSubcategory.TEXT
+        ),
+        BrickTypeDef(
+            typeId = "show_text",
+            category = BrickCategory.DATA,
+            shape = BrickShape.STACK,
+            templateRu = "Показать текст в X: {x} Y: {y}",
+            templateEn = "Show text at X: {x} Y: {y}",
+            params = listOf(
+                BrickParamDef("x", "X", "X", BrickParamType.NUMBER, "0"),
+                BrickParamDef("y", "Y", "Y", BrickParamType.NUMBER, "200")
+            ),
+            subcategory = BrickSubcategory.TEXT
+        ),
+        BrickTypeDef(
+            typeId = "hide_text",
+            category = BrickCategory.DATA,
+            shape = BrickShape.STACK,
+            templateRu = "Скрыть текст",
+            templateEn = "Hide text",
+            subcategory = BrickSubcategory.TEXT
+        ),
+        BrickTypeDef(
+            typeId = "set_text_pos",
+            category = BrickCategory.DATA,
+            shape = BrickShape.STACK,
+            templateRu = "Позиция текста X: {x} Y: {y}",
+            templateEn = "Text position X: {x} Y: {y}",
+            params = listOf(
+                BrickParamDef("x", "X", "X", BrickParamType.NUMBER, "0"),
+                BrickParamDef("y", "Y", "Y", BrickParamType.NUMBER, "200")
+            ),
+            subcategory = BrickSubcategory.TEXT
+        ),
+        BrickTypeDef(
+            typeId = "set_text_size",
+            category = BrickCategory.DATA,
+            shape = BrickShape.STACK,
+            templateRu = "Размер текста = {size}",
+            templateEn = "Text size = {size}",
+            params = listOf(
+                BrickParamDef("size", "Размер", "Size", BrickParamType.NUMBER, "28")
+            ),
+            subcategory = BrickSubcategory.TEXT
+        ),
+        BrickTypeDef(
+            typeId = "set_text_font",
+            category = BrickCategory.DATA,
+            shape = BrickShape.STACK,
+            templateRu = "Шрифт текста = {font}",
+            templateEn = "Text font = {font}",
+            params = listOf(
+                BrickParamDef("font", "Шрифт", "Font", BrickParamType.FONT, "По умолчанию")
+            ),
+            subcategory = BrickSubcategory.TEXT
         ),
 
         // ---------- 3D и Камера ----------
-        BrickTypeDef(
-            typeId = "spawn_model",
-            category = BrickCategory.THREE_D,
-            shape = BrickShape.STACK,
-            templateRu = "Создать модель {model} в X: {x} Y: {y} Z: {z}",
-            templateEn = "Spawn model {model} at X: {x} Y: {y} Z: {z}",
-            params = listOf(
-                BrickParamDef("model", "3D модель", "3D Model", BrickParamType.MODEL, "модель"),
-                BrickParamDef("x", "X", "X", BrickParamType.NUMBER, "0"),
-                BrickParamDef("y", "Y", "Y", BrickParamType.NUMBER, "0"),
-                BrickParamDef("z", "Z", "Z", BrickParamType.NUMBER, "0")
-            ),
-            subcategory = BrickSubcategory.MODELS_SHAPES
-        ),
-        BrickTypeDef(
-            typeId = "remove_model",
-            category = BrickCategory.THREE_D,
-            shape = BrickShape.STACK,
-            templateRu = "Удалить модель {name}",
-            templateEn = "Remove model {name}",
-            params = listOf(
-                BrickParamDef("name", "Модель", "Model", BrickParamType.MODEL, "модель")
-            ),
-            subcategory = BrickSubcategory.MODELS_SHAPES
-        ),
-        BrickTypeDef(
-            typeId = "create_primitive",
-            category = BrickCategory.THREE_D,
-            shape = BrickShape.STACK,
-            templateRu = "Создать {shape} имя {name} X: {x} Y: {y} Z: {z} Ш: {sx} В: {sy} Г: {sz}",
-            templateEn = "Create {shape} name {name} X: {x} Y: {y} Z: {z} W: {sx} H: {sy} D: {sz}",
-            params = listOf(
-                BrickParamDef(
-                    key = "shape",
-                    labelRu = "Фигура",
-                    labelEn = "Shape",
-                    type = BrickParamType.CHOICE,
-                    defaultValue = "квадрат",
-                    choicesRu = listOf("квадрат", "круг", "треугольник", "цилиндр"),
-                    choicesEn = listOf("square", "circle", "triangle", "cylinder")
-                ),
-                BrickParamDef("name", "Имя", "Name", BrickParamType.TEXT, "фигура1"),
-                BrickParamDef("x", "X", "X", BrickParamType.NUMBER, "0"),
-                BrickParamDef("y", "Y", "Y", BrickParamType.NUMBER, "0"),
-                BrickParamDef("z", "Z", "Z", BrickParamType.NUMBER, "0"),
-                BrickParamDef("sx", "Ширина (X)", "Width (X)", BrickParamType.NUMBER, "100"),
-                BrickParamDef("sy", "Высота (Y)", "Height (Y)", BrickParamType.NUMBER, "100"),
-                BrickParamDef("sz", "Глубина (Z)", "Depth (Z)", BrickParamType.NUMBER, "100")
-            ),
-            subcategory = BrickSubcategory.MODELS_SHAPES
-        ),
         BrickTypeDef(
             typeId = "set_pos_3d",
             category = BrickCategory.THREE_D,
@@ -1391,6 +1487,125 @@ object BrickCatalog {
             params = listOf(
                 BrickParamDef("target", "Объект", "Object", BrickParamType.OBJECT, "Себя")
             )
+        ),
+        // ---------- Свет ----------
+        BrickTypeDef(
+            typeId = "create_point_light",
+            category = BrickCategory.LIGHT,
+            shape = BrickShape.STACK,
+            sceneMode = BrickSceneMode.ONLY_3D,
+            templateRu = "Точечный свет {name} X: {x} Y: {y} Z: {z} цвет {color} сила {intensity} радиус {range}",
+            templateEn = "Point light {name} X: {x} Y: {y} Z: {z} color {color} intensity {intensity} range {range}",
+            params = listOf(
+                BrickParamDef("name", "Имя", "Name", BrickParamType.TEXT, "свет1"),
+                BrickParamDef("x", "X", "X", BrickParamType.NUMBER, "0"),
+                BrickParamDef("y", "Y", "Y", BrickParamType.NUMBER, "220"),
+                BrickParamDef("z", "Z", "Z", BrickParamType.NUMBER, "180"),
+                BrickParamDef(
+                    key = "color", labelRu = "Цвет", labelEn = "Color", type = BrickParamType.CHOICE, defaultValue = "белый",
+                    choicesRu = listOf("белый", "жёлтый", "оранжевый", "красный", "голубой", "синий", "зелёный", "фиолетовый", "розовый", "серый"),
+                    choicesEn = listOf("white", "yellow", "orange", "red", "cyan", "blue", "green", "purple", "pink", "gray")
+                ),
+                BrickParamDef("intensity", "Сила", "Intensity", BrickParamType.NUMBER, "1.5"),
+                BrickParamDef("range", "Радиус", "Range", BrickParamType.NUMBER, "600")
+            )
+        ),
+        BrickTypeDef(
+            typeId = "create_dir_light",
+            category = BrickCategory.LIGHT,
+            shape = BrickShape.STACK,
+            sceneMode = BrickSceneMode.ONLY_3D,
+            templateRu = "Направленный свет {name} X: {x} Y: {y} Z: {z} RX: {rotX}° RY: {rotY}° цвет {color} сила {intensity}",
+            templateEn = "Directional light {name} X: {x} Y: {y} Z: {z} RX: {rotX}° RY: {rotY}° color {color} intensity {intensity}",
+            params = listOf(
+                BrickParamDef("name", "Имя", "Name", BrickParamType.TEXT, "солнце1"),
+                BrickParamDef("x", "X", "X", BrickParamType.NUMBER, "0"),
+                BrickParamDef("y", "Y", "Y", BrickParamType.NUMBER, "320"),
+                BrickParamDef("z", "Z", "Z", BrickParamType.NUMBER, "0"),
+                BrickParamDef("rotX", "Наклон X", "Pitch X", BrickParamType.NUMBER, "-45"),
+                BrickParamDef("rotY", "Поворот Y", "Yaw Y", BrickParamType.NUMBER, "-30"),
+                BrickParamDef(
+                    key = "color", labelRu = "Цвет", labelEn = "Color", type = BrickParamType.CHOICE, defaultValue = "белый",
+                    choicesRu = listOf("белый", "жёлтый", "оранжевый", "красный", "голубой", "синий", "зелёный", "фиолетовый", "розовый", "серый"),
+                    choicesEn = listOf("white", "yellow", "orange", "red", "cyan", "blue", "green", "purple", "pink", "gray")
+                ),
+                BrickParamDef("intensity", "Сила", "Intensity", BrickParamType.NUMBER, "1.2")
+            )
+        ),
+        BrickTypeDef(
+            typeId = "set_ambient_light",
+            category = BrickCategory.LIGHT,
+            shape = BrickShape.STACK,
+            sceneMode = BrickSceneMode.ONLY_3D,
+            templateRu = "Общий свет цвет {color} сила {intensity}",
+            templateEn = "Ambient light color {color} intensity {intensity}",
+            params = listOf(
+                BrickParamDef(
+                    key = "color", labelRu = "Цвет", labelEn = "Color", type = BrickParamType.CHOICE, defaultValue = "белый",
+                    choicesRu = listOf("белый", "жёлтый", "оранжевый", "красный", "голубой", "синий", "зелёный", "фиолетовый", "розовый", "серый"),
+                    choicesEn = listOf("white", "yellow", "orange", "red", "cyan", "blue", "green", "purple", "pink", "gray")
+                ),
+                BrickParamDef("intensity", "Сила", "Intensity", BrickParamType.NUMBER, "0.55")
+            )
+        ),
+        BrickTypeDef(
+            typeId = "set_light_pos",
+            category = BrickCategory.LIGHT,
+            shape = BrickShape.STACK,
+            sceneMode = BrickSceneMode.ONLY_3D,
+            templateRu = "Позиция света {name} X: {x} Y: {y} Z: {z}",
+            templateEn = "Set light {name} pos X: {x} Y: {y} Z: {z}",
+            params = listOf(
+                BrickParamDef("name", "Имя", "Name", BrickParamType.TEXT, "свет1"),
+                BrickParamDef("x", "X", "X", BrickParamType.NUMBER, "0"),
+                BrickParamDef("y", "Y", "Y", BrickParamType.NUMBER, "220"),
+                BrickParamDef("z", "Z", "Z", BrickParamType.NUMBER, "180")
+            )
+        ),
+        BrickTypeDef(
+            typeId = "set_light_color",
+            category = BrickCategory.LIGHT,
+            shape = BrickShape.STACK,
+            sceneMode = BrickSceneMode.ONLY_3D,
+            templateRu = "Цвет света {name}: {color}",
+            templateEn = "Light {name} color: {color}",
+            params = listOf(
+                BrickParamDef("name", "Имя", "Name", BrickParamType.TEXT, "свет1"),
+                BrickParamDef(
+                    key = "color", labelRu = "Цвет", labelEn = "Color", type = BrickParamType.CHOICE, defaultValue = "жёлтый",
+                    choicesRu = listOf("белый", "жёлтый", "оранжевый", "красный", "голубой", "синий", "зелёный", "фиолетовый", "розовый", "серый"),
+                    choicesEn = listOf("white", "yellow", "orange", "red", "cyan", "blue", "green", "purple", "pink", "gray")
+                )
+            )
+        ),
+        BrickTypeDef(
+            typeId = "set_light_intensity",
+            category = BrickCategory.LIGHT,
+            shape = BrickShape.STACK,
+            sceneMode = BrickSceneMode.ONLY_3D,
+            templateRu = "Яркость света {name}: {intensity} радиус {range}",
+            templateEn = "Light {name} intensity: {intensity} range {range}",
+            params = listOf(
+                BrickParamDef("name", "Имя", "Name", BrickParamType.TEXT, "свет1"),
+                BrickParamDef("intensity", "Сила", "Intensity", BrickParamType.NUMBER, "2.0"),
+                BrickParamDef("range", "Радиус", "Range", BrickParamType.NUMBER, "600")
+            )
+        ),
+        BrickTypeDef(
+            typeId = "toggle_light",
+            category = BrickCategory.LIGHT,
+            shape = BrickShape.STACK,
+            sceneMode = BrickSceneMode.ONLY_3D,
+            templateRu = "Свет {name}: {mode}",
+            templateEn = "Light {name}: {mode}",
+            params = listOf(
+                BrickParamDef("name", "Имя", "Name", BrickParamType.TEXT, "свет1"),
+                BrickParamDef(
+                    "mode", "Режим", "Mode", BrickParamType.CHOICE, "включить",
+                    choicesRu = listOf("включить", "выключить"),
+                    choicesEn = listOf("on", "off")
+                )
+            )
         )
     )
 
@@ -1454,6 +1669,12 @@ object BrickCatalog {
             withTarget("set_transparency", "Прозрачность {target}: {alpha}%", "Set transparency of {target} to {alpha}%"),
             withTarget("say_text", "{target} говорит: {text}", "{target} says: {text}"),
             withTarget("set_text", "Текст на {target}: {text}", "Set text on {target}: {text}"),
+            withTarget("change_text", "Добавить к тексту {target}: {text}", "Append text on {target}: {text}"),
+            withTarget("show_text", "Показать текст {target} в X: {x} Y: {y}", "Show text of {target} at X: {x} Y: {y}"),
+            withTarget("hide_text", "Скрыть текст {target}", "Hide text of {target}"),
+            withTarget("set_text_pos", "Позиция текста {target} X: {x} Y: {y}", "Text position of {target} X: {x} Y: {y}"),
+            withTarget("set_text_size", "Размер текста {target} = {size}", "Text size of {target} = {size}"),
+            withTarget("set_text_font", "Шрифт текста {target} = {font}", "Text font of {target} = {font}"),
             withTarget("set_look", "Образ для {target}: {look}", "Set look of {target} to {look}"),
             withTarget("next_look", "Следующий образ у {target}", "Next look of {target}"),
             // 3D перемещение / поворот / масштаб
@@ -1493,7 +1714,7 @@ object BrickCatalog {
                 all.filter { it.category == BrickCategory.MOTION && it.sceneMode != BrickSceneMode.ONLY_3D }
             else ->
                 all.filter { it.category == category }
-        }
+        }.filter { it.shape != BrickShape.CAP_END && it.shape != BrickShape.MID_BRANCH }
         return if (!isGlobal) {
             base
         } else {
@@ -1501,6 +1722,83 @@ object BrickCatalog {
             base.filterNot { it.typeId == "when_object_tapped" }
                 .map { globalOverrides[it.typeId] ?: it }
         }
+    }
+
+    fun isStructural(typeId: String): Boolean {
+        val shape = byIdMap[typeId]?.shape ?: return false
+        return shape == BrickShape.CAP_END || shape == BrickShape.MID_BRANCH
+    }
+
+    fun findMatchingEndIndex(blocks: List<ScriptBlock>, startIndex: Int): Int? {
+        if (startIndex !in blocks.indices) return null
+        if (byIdMap[blocks[startIndex].typeId]?.shape != BrickShape.CAP_START) return null
+        var depth = 0
+        for (i in (startIndex + 1)..blocks.lastIndex) {
+            val shape = byIdMap[blocks[i].typeId]?.shape ?: continue
+            when (shape) {
+                BrickShape.CAP_START -> depth++
+                BrickShape.CAP_END -> {
+                    if (depth == 0) return i
+                    depth--
+                }
+                else -> Unit
+            }
+        }
+        return null
+    }
+
+    fun findMatchingElseIndex(blocks: List<ScriptBlock>, ifIndex: Int): Int? {
+        if (ifIndex !in blocks.indices) return null
+        if (blocks[ifIndex].typeId != "if_cond") return null
+        var depth = 0
+        for (i in (ifIndex + 1)..blocks.lastIndex) {
+            val def = byIdMap[blocks[i].typeId] ?: continue
+            when {
+                def.shape == BrickShape.CAP_START -> depth++
+                def.shape == BrickShape.CAP_END -> {
+                    if (depth == 0) return null
+                    depth--
+                }
+                def.typeId == "else_branch" && depth == 0 -> return i
+            }
+        }
+        return null
+    }
+
+    fun removeWithStructure(blocks: List<ScriptBlock>, targetId: String): List<ScriptBlock> {
+        val index = blocks.indexOfFirst { it.id == targetId }
+        if (index < 0) return blocks
+        val target = blocks[index]
+        if (isStructural(target.typeId)) return blocks
+        val def = byIdMap[target.typeId] ?: return blocks.filterNot { it.id == targetId }
+        if (def.shape != BrickShape.CAP_START) {
+            return blocks.filterNot { it.id == targetId }
+        }
+        val toRemove = HashSet<Int>()
+        toRemove.add(index)
+        findMatchingElseIndex(blocks, index)?.let { toRemove.add(it) }
+        findMatchingEndIndex(blocks, index)?.let { toRemove.add(it) }
+        return blocks.filterIndexed { i, _ -> i !in toRemove }
+    }
+
+    fun duplicateWithStructure(blocks: List<ScriptBlock>, index: Int): List<ScriptBlock> {
+        if (index !in blocks.indices) return blocks
+        val cur = blocks[index]
+        if (isStructural(cur.typeId)) return blocks
+        val def = byIdMap[cur.typeId]
+        val updated = blocks.toMutableList()
+        if (def?.shape == BrickShape.CAP_START) {
+            val endIndex = findMatchingEndIndex(blocks, index)
+            if (endIndex != null) {
+                val copies = blocks.subList(index, endIndex + 1).map {
+                    it.copy(id = UUID.randomUUID().toString())
+                }
+                updated.addAll(endIndex + 1, copies)
+                return updated
+            }
+        }
+        updated.add(index + 1, cur.copy(id = UUID.randomUUID().toString()))
+        return updated
     }
 
     fun countByCategory(category: BrickCategory, is3d: Boolean = false, isGlobal: Boolean = false): Int =

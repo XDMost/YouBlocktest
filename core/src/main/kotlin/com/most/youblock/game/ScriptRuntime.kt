@@ -1,6 +1,7 @@
 package com.most.youblock.game
 
 import com.badlogic.gdx.Gdx
+import com.badlogic.gdx.audio.Music
 import com.badlogic.gdx.audio.Sound
 import com.badlogic.gdx.files.FileHandle
 import com.badlogic.gdx.graphics.Color
@@ -9,15 +10,19 @@ import com.badlogic.gdx.graphics.g2d.TextureRegion
 import com.badlogic.gdx.graphics.g3d.ModelInstance
 import com.badlogic.gdx.graphics.g3d.decals.Decal
 import com.badlogic.gdx.math.MathUtils
+import com.badlogic.gdx.math.Matrix4
 import com.badlogic.gdx.math.Vector3
 import net.mgsx.gltf.scene3d.scene.Scene
 import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /** Один блок визуального скрипта, загруженный из scripts.json. */
 data class RuntimeBrick(
     val typeId: String,
     val params: Map<String, String> = emptyMap(),
-    val frozen: Boolean = false
+    val frozen: Boolean = false,
+    val id: String = ""
 ) {
     fun str(key: String, fallback: String = ""): String = params[key] ?: fallback
     fun num(key: String, fallback: Float = 0f): Float {
@@ -40,6 +45,12 @@ class ObjectRuntimeState(
     var transparencyPercent: Float = 0f,
     var speechText: String? = null,
     var overlayText: String? = null,
+    var overlayTextVisible: Boolean = true,
+    var overlayTextUseCustomPos: Boolean = false,
+    var overlayTextX: Float = 0f,
+    var overlayTextY: Float = 200f,
+    var overlayTextSize: Float = 24f,
+    var overlayTextFont: String = "",
     var baseWidth: Float = 100f,
     var baseHeight: Float = 100f,
     var baseDepth: Float = 100f,
@@ -61,14 +72,30 @@ class ObjectRuntimeState(
     var isStaticBody: Boolean = false,
     var vx: Float = 0f,
     var vy: Float = 0f,
-    var bounce: Float = 0.4f,
+    var vz: Float = 0f,
+    var bounce: Float = 0f,
     var friction: Float = 0.15f,
-    var modelLookIndex: Int = 0
+    var modelLookIndex: Int = 0,
+    var layer: Int = sceneObject.z.roundToInt(),
+    var layerOrder: Int = 0,
+    var meshCollider: StaticMeshCollider? = null,
+    var prevX: Float = x,
+    var prevY: Float = y,
+    var prevZ: Float = z,
+    var isLightMarker: Boolean = false,
+    var lightType: String = "",
+    var lightColorR: Float = 1f,
+    var lightColorG: Float = 0.96f,
+    var lightColorB: Float = 0.85f,
+    var lightIntensity: Float = 1.5f,
+    var lightRange: Float = 600f,
+    var lightEnabled: Boolean = true
 ) {
     val name: String get() = sceneObject.name
 
     fun currentWidth(): Float = baseWidth * (scalePercent / 100f).coerceAtLeast(0.01f) * (scaleXPercent / 100f).coerceAtLeast(0.01f)
     fun currentHeight(): Float = baseHeight * (scalePercent / 100f).coerceAtLeast(0.01f) * (scaleYPercent / 100f).coerceAtLeast(0.01f)
+    fun currentDepth(): Float = baseDepth * (scalePercent / 100f).coerceAtLeast(0.01f) * (scaleZPercent / 100f).coerceAtLeast(0.01f)
     fun alpha(): Float = (1f - transparencyPercent / 100f).coerceIn(0f, 1f)
 
     fun applyTransform() {
@@ -106,6 +133,23 @@ class ObjectRuntimeState(
                 .scale(modelFitScale * sx, modelFitScale * sy, modelFitScale * sz)
                 .translate(-modelCenter.x, -modelCenter.y, -modelCenter.z)
         }
+    }
+
+    fun colliderTransform(out: Matrix4): Matrix4 {
+        modelInstance?.let { return out.set(it.transform) }
+        pbrScene?.modelInstance?.let { return out.set(it.transform) }
+        val uniform = (scalePercent / 100f).coerceAtLeast(0.01f)
+        val sx = uniform * (scaleXPercent / 100f).coerceAtLeast(0.01f)
+        val sy = uniform * (scaleYPercent / 100f).coerceAtLeast(0.01f)
+        val sz = uniform * (scaleZPercent / 100f).coerceAtLeast(0.01f)
+        val yawDeg = if (customRotation) rotY else (90f - directionDeg)
+        return out.idt()
+            .translate(x, y, z)
+            .rotate(Vector3.Y, yawDeg)
+            .rotate(Vector3.X, rotX)
+            .rotate(Vector3.Z, rotZ)
+            .scale(modelFitScale * sx, modelFitScale * sy, modelFitScale * sz)
+            .translate(-modelCenter.x, -modelCenter.y, -modelCenter.z)
     }
 
     fun setTexture(texture: Texture, baseObjectSize: Float) {
@@ -215,8 +259,8 @@ class ScriptEngine(
     private val baseObjectSize: Float,
     private val onSwitchScene: (String) -> Unit,
     private val objectLooks: Map<ObjectRuntimeState, List<Pair<String, Texture>>> = emptyMap(),
-    private val onSpawnModel: (modelName: String, x: Float, y: Float, z: Float) -> Unit = { _, _, _, _ -> },
-    private val onCreatePrimitive: (shape: String, name: String, x: Float, y: Float, z: Float, sx: Float, sy: Float, sz: Float) -> Unit = { _, _, _, _, _, _, _, _ -> },
+    private val onSpawnModel: (modelName: String, x: Float, y: Float, z: Float, rx: Float, ry: Float, rz: Float, sx: Float, sy: Float, sz: Float) -> Unit = { _, _, _, _, _, _, _, _, _, _ -> },
+    private val onCreatePrimitive: (shape: String, name: String, x: Float, y: Float, z: Float, sx: Float, sy: Float, sz: Float, rx: Float, ry: Float, rz: Float) -> Unit = { _, _, _, _, _, _, _, _, _, _, _ -> },
     private val onSetObjectColor: (targetName: String, color: String) -> Unit = { _, _ -> },
     private val onRemoveModel: (modelName: String) -> Unit = {},
     private val onSetCameraPos: (x: Float, y: Float, z: Float) -> Unit = { _, _, _ -> },
@@ -236,6 +280,14 @@ class ScriptEngine(
     private val onSetVideoFullscreen: (fullscreen: Boolean) -> Unit = {},
     private val is3dMode: Boolean = false,
     private val cameraForwardXZ: () -> Pair<Float, Float> = { 0f to -1f },
+    private val onSetSky: (mode: String, color: String, image: String) -> Unit = { _, _, _ -> },
+    private val onCreatePointLight: (name: String, x: Float, y: Float, z: Float, color: String, intensity: Float, range: Float) -> Unit = { _, _, _, _, _, _, _ -> },
+    private val onCreateDirLight: (name: String, x: Float, y: Float, z: Float, rotX: Float, rotY: Float, color: String, intensity: Float) -> Unit = { _, _, _, _, _, _, _, _ -> },
+    private val onSetAmbientLight: (color: String, intensity: Float) -> Unit = { _, _ -> },
+    private val onSetLightPos: (name: String, x: Float, y: Float, z: Float) -> Unit = { _, _, _, _ -> },
+    private val onSetLightColor: (name: String, color: String) -> Unit = { _, _ -> },
+    private val onSetLightIntensity: (name: String, intensity: Float, range: Float) -> Unit = { _, _, _ -> },
+    private val onToggleLight: (name: String, enabled: Boolean) -> Unit = { _, _ -> },
     sceneScripts: List<SceneScriptFile> = emptyList()
 ) {
     companion object {
@@ -250,11 +302,32 @@ class ScriptEngine(
     private val pendingSpawn = ArrayList<ScriptFiber>()
     private val conditionLatch = HashMap<Pair<ObjectRuntimeState, CompiledStack>, Boolean>()
     private val collisionLatch = HashMap<Pair<ObjectRuntimeState, CompiledStack>, Boolean>()
+    private class PlayingMusic(
+        val music: Music,
+        @Volatile var finished: Boolean = false
+    )
     private val loadedSounds = HashMap<String, Sound>()
+    private val activeMusics = ArrayList<PlayingMusic>()
     private val variables = LinkedHashMap<String, String>()
     private val variableDisplays = LinkedHashMap<String, VariableDisplay>()
+    private data class PendingPhysicsSpec(
+        var physicsEnabled: Boolean? = null,
+        var isStaticBody: Boolean? = null,
+        var setVx: Float? = null,
+        var setVy: Float? = null,
+        var addVx: Float = 0f,
+        var addVy: Float = 0f,
+        var bounce: Float? = null,
+        var friction: Float? = null
+    )
+
     private val joysticks = LinkedHashMap<String, JoystickState>()
+    private val pendingPhysicsByName = HashMap<String, PendingPhysicsSpec>()
+    private val tmpColliderMat = Matrix4()
     private var gravityX = 0f
+    // Физика работает с шагом не больше 1/30 с и ограниченной скоростью: иначе лаг кадра выбрасывает объекты
+    private val maxPhysicsStep = 1f / 30f
+    private val maxSpeed = 1500f
     private var gravityY = -500f
     private var lastDt = 0.016f
     private var globalVolume = 1f
@@ -302,8 +375,8 @@ class ScriptEngine(
     fun handleTap(worldX: Float, worldY: Float): Boolean {
         if (disposed || !hasAnyScripts) return false
         var hitAny = false
-        for (i in objects.lastIndex downTo 0) {
-            val obj = objects[i]
+        val topDown = objects.sortedWith(compareByDescending<ObjectRuntimeState> { it.layer }.thenByDescending { it.layerOrder })
+        for (obj in topDown) {
             if (!obj.containsPoint2d(worldX, worldY)) continue
             val stacks = stacksByObject[obj].orEmpty()
             for (stack in stacks) {
@@ -345,15 +418,35 @@ class ScriptEngine(
         return joysticks.values.filter { it.visible }
     }
 
-    /**
-     * Физика успокоилась: все динамические объекты почти не двигаются.
-     * Для предпросмотра в редакторе: тест идёт, пока это не станет true, потом выключается.
-     */
-    fun isPhysicsSettled(eps: Float = 0.5f): Boolean =
-        objects.none {
-            it.physicsEnabled && it.visible && !it.isStaticBody &&
-                (kotlin.math.abs(it.vx) > eps || kotlin.math.abs(it.vy) > eps)
+    /** Применяет отложенные параметры физики, если блоки физики сработали раньше создания объекта. */
+    fun onObjectSpawned(state: ObjectRuntimeState) {
+        val spec = pendingPhysicsByName[state.name.lowercase()] ?: return
+        spec.physicsEnabled?.let { state.physicsEnabled = it }
+        spec.isStaticBody?.let { state.isStaticBody = it }
+        spec.bounce?.let { state.bounce = it }
+        spec.friction?.let { state.friction = it }
+        if (state.isStaticBody) {
+            state.vx = 0f
+            state.vy = 0f
+        } else {
+            spec.setVx?.let { state.vx = it }
+            spec.setVy?.let { state.vy = it }
+            state.vx += spec.addVx
+            state.vy += spec.addVy
         }
+    }
+
+    private fun queuePendingPhysicsIfNamed(rawTarget: String, update: (PendingPhysicsSpec) -> Unit) {
+        val t = rawTarget.trim()
+        if (t.isEmpty() ||
+            t.equals("себя", ignoreCase = true) ||
+            t.equals("self", ignoreCase = true) ||
+            t.equals("this", ignoreCase = true) ||
+            t.equals("этот объект", ignoreCase = true)
+        ) return
+        val spec = pendingPhysicsByName.getOrPut(t.lowercase()) { PendingPhysicsSpec() }
+        update(spec)
+    }
 
     fun update(delta: Float, worldW: Float, worldH: Float) {
         if (disposed) return
@@ -363,6 +456,13 @@ class ScriptEngine(
         lastDt = dt
         val halfW = maxOf(worldW * 0.5f, 100f)
         val halfH = maxOf(worldH * 0.5f, 100f)
+
+        // Запоминаем безопасную позицию до выполнения скриптов, джойстиков и физики
+        for (obj in objects) {
+            obj.prevX = obj.x
+            obj.prevY = obj.y
+            obj.prevZ = obj.z
+        }
 
         if (hasAnyScripts) {
             evaluateEventTriggers()
@@ -431,20 +531,28 @@ class ScriptEngine(
         }
     }
 
-    private fun stepPhysics(dt: Float, halfW: Float, halfH: Float) {
-        if (dt <= 0f) return
+    private fun stepPhysics(dtRaw: Float, halfW: Float, halfH: Float) {
+        if (dtRaw <= 0f) return
+        val dt = minOf(dtRaw, maxPhysicsStep)
         var anyDynamic = false
         for (obj in objects) {
             if (!obj.physicsEnabled || obj.isStaticBody || !obj.visible) continue
             anyDynamic = true
             obj.vx += gravityX * dt
             obj.vy += gravityY * dt
+            obj.vx = obj.vx.coerceIn(-maxSpeed, maxSpeed)
+            obj.vy = obj.vy.coerceIn(-maxSpeed, maxSpeed)
+            obj.vz = obj.vz.coerceIn(-maxSpeed, maxSpeed)
             obj.x += obj.vx * dt
             obj.y += obj.vy * dt
+            if (is3dMode) {
+                obj.z += obj.vz * dt
+            }
+            obj.applyTransform()
         }
         if (!anyDynamic) return
 
-        // Парное разрешение AABB-столкновений между физическими телами
+        // Парное разрешение столкновений: треугольные меш-коллайдеры для 3D-карт + AABB для боксов
         for (i in objects.indices) {
             val a = objects[i]
             if (!a.physicsEnabled || !a.visible) continue
@@ -453,16 +561,61 @@ class ScriptEngine(
                 if (!b.physicsEnabled || !b.visible) continue
                 if (a.isStaticBody && b.isStaticBody) continue
 
+                if (is3dMode) {
+                    val staticMeshBody = when {
+                        a.isStaticBody && a.meshCollider != null -> a
+                        b.isStaticBody && b.meshCollider != null -> b
+                        else -> null
+                    }
+                    if (staticMeshBody != null) {
+                        val dynamicBody = if (staticMeshBody === a) b else a
+                        resolveDynamicVsStaticMesh(dynamicBody, staticMeshBody, dt)
+                        continue
+                    }
+                }
+
                 val dx = b.x - a.x
                 val dy = b.y - a.y
+                val dz = b.z - a.z
                 val overlapX = (a.currentWidth() + b.currentWidth()) * 0.5f - abs(dx)
                 val overlapY = (a.currentHeight() + b.currentHeight()) * 0.5f - abs(dy)
-                if (overlapX <= 0f || overlapY <= 0f) continue
+                val overlapZ = if (is3dMode) {
+                    (a.currentDepth() + b.currentDepth()) * 0.5f - abs(dz)
+                } else {
+                    Float.POSITIVE_INFINITY
+                }
+                if (overlapX <= 0f || overlapY <= 0f || overlapZ <= 0f) continue
 
                 val e = maxOf(a.bounce, b.bounce).coerceIn(0f, 1f)
                 val fr = (1f - maxOf(a.friction, b.friction).coerceIn(0f, 1f) * dt * 8f).coerceIn(0f, 1f)
 
-                if (overlapX < overlapY) {
+                if (is3dMode && overlapZ < overlapX && overlapZ < overlapY) {
+                    val sign = if (dz >= 0f) 1f else -1f
+                    when {
+                        !a.isStaticBody && !b.isStaticBody -> {
+                            a.z -= sign * overlapZ * 0.5f
+                            b.z += sign * overlapZ * 0.5f
+                            val relVz = b.vz - a.vz
+                            if (relVz * sign < 0f) {
+                                val impulse = -(1f + e) * relVz * 0.5f
+                                a.vz -= impulse
+                                b.vz += impulse
+                            }
+                        }
+                        !a.isStaticBody -> {
+                            a.z -= sign * overlapZ
+                            if (a.vz * sign > 0f) {
+                                a.vz = if (e > 0.001f && abs(a.vz) > 25f) -a.vz * e else 0f
+                            }
+                        }
+                        else -> {
+                            b.z += sign * overlapZ
+                            if (b.vz * sign < 0f) {
+                                b.vz = if (e > 0.001f && abs(b.vz) > 25f) -b.vz * e else 0f
+                            }
+                        }
+                    }
+                } else if (overlapX < overlapY) {
                     val sign = if (dx >= 0f) 1f else -1f
                     when {
                         !a.isStaticBody && !b.isStaticBody -> {
@@ -470,18 +623,22 @@ class ScriptEngine(
                             b.x += sign * overlapX * 0.5f
                             val relVx = b.vx - a.vx
                             if (relVx * sign < 0f) {
-                                val impulse = -(1f + e) * relVx * 0.5f
+                                val impulse = -(1f + if (e > 0.001f) e else 0f) * relVx * 0.5f
                                 a.vx -= impulse
                                 b.vx += impulse
                             }
                         }
                         !a.isStaticBody -> {
                             a.x -= sign * overlapX
-                            if (a.vx * sign > 0f) a.vx = -a.vx * e
+                            if (a.vx * sign > 0f) {
+                                a.vx = if (e > 0.001f && abs(a.vx) > 25f) -a.vx * e else 0f
+                            }
                         }
                         else -> {
                             b.x += sign * overlapX
-                            if (b.vx * sign < 0f) b.vx = -b.vx * e
+                            if (b.vx * sign < 0f) {
+                                b.vx = if (e > 0.001f && abs(b.vx) > 25f) -b.vx * e else 0f
+                            }
                         }
                     }
                 } else {
@@ -492,27 +649,68 @@ class ScriptEngine(
                             b.y += sign * overlapY * 0.5f
                             val relVy = b.vy - a.vy
                             if (relVy * sign < 0f) {
-                                val impulse = -(1f + e) * relVy * 0.5f
+                                val impulse = -(1f + if (e > 0.001f) e else 0f) * relVy * 0.5f
                                 a.vy -= impulse
                                 b.vy += impulse
                             }
-                            a.vx *= fr
-                            b.vx *= fr
+                            a.vx *= fr; b.vx *= fr
+                            if (is3dMode) { a.vz *= fr; b.vz *= fr }
                         }
                         !a.isStaticBody -> {
                             a.y -= sign * overlapY
-                            if (a.vy * sign > 0f) a.vy = if (abs(a.vy) > 15f) -a.vy * e else 0f
+                            if (a.vy * sign > 0f) a.vy = if (e > 0.001f && abs(a.vy) > 25f) -a.vy * e else 0f
                             a.vx *= fr
+                            if (is3dMode) a.vz *= fr
                         }
                         else -> {
                             b.y += sign * overlapY
-                            if (b.vy * sign < 0f) b.vy = if (abs(b.vy) > 15f) -b.vy * e else 0f
+                            if (b.vy * sign < 0f) b.vy = if (e > 0.001f && abs(b.vy) > 25f) -b.vy * e else 0f
                             b.vx *= fr
+                            if (is3dMode) b.vz *= fr
                         }
                     }
                 }
             }
         }
+    }
+
+    private fun resolveDynamicVsStaticMesh(
+        dyn: ObjectRuntimeState,
+        stat: ObjectRuntimeState,
+        dt: Float
+    ) {
+        val collider = stat.meshCollider ?: return
+        stat.colliderTransform(tmpColliderMat)
+        val hx = (dyn.currentWidth() * 0.5f).coerceAtLeast(1f)
+        val hy = (dyn.currentHeight() * 0.5f).coerceAtLeast(1f)
+        val hz = (dyn.currentDepth() * 0.5f).coerceAtLeast(1f)
+        val e = maxOf(dyn.bounce, stat.bounce).coerceIn(0f, 1f)
+        val f = maxOf(dyn.friction, stat.friction).coerceIn(0f, 1f)
+
+        val resolved = collider.resolveDynamicBox(
+            transform = tmpColliderMat,
+            prevX = dyn.prevX,
+            prevY = dyn.prevY,
+            prevZ = dyn.prevZ,
+            curX = dyn.x,
+            curY = dyn.y,
+            curZ = dyn.z,
+            hx = hx,
+            hy = hy,
+            hz = hz,
+            vx = dyn.vx,
+            vy = dyn.vy,
+            vz = dyn.vz,
+            bounce = e,
+            friction = f,
+            dt = dt
+        )
+        dyn.x = resolved.x
+        dyn.y = resolved.y
+        dyn.z = resolved.z
+        dyn.vx = resolved.vx
+        dyn.vy = resolved.vy
+        dyn.vz = resolved.vz
     }
 
     private fun evaluateEventTriggers() {
@@ -542,7 +740,7 @@ class ScriptEngine(
                                 other !== src &&
                                     other.visible &&
                                     (targetName.isEmpty() || other.name.equals(targetName, ignoreCase = true)) &&
-                                    overlaps2d(src, other)
+                                    overlapsObjects(src, other)
                             }
                         }
                         val wasHit = collisionLatch[key] ?: false
@@ -556,12 +754,27 @@ class ScriptEngine(
         }
     }
 
-    private fun overlaps2d(a: ObjectRuntimeState, b: ObjectRuntimeState): Boolean {
-        val aw = a.currentWidth() * 0.5f
-        val ah = a.currentHeight() * 0.5f
-        val bw = b.currentWidth() * 0.5f
-        val bh = b.currentHeight() * 0.5f
-        return abs(a.x - b.x) < (aw + bw) && abs(a.y - b.y) < (ah + bh)
+    private fun overlapsObjects(a: ObjectRuntimeState, b: ObjectRuntimeState): Boolean {
+        if (!is3dMode) {
+            val aw = a.currentWidth() * 0.5f
+            val ah = a.currentHeight() * 0.5f
+            val bw = b.currentWidth() * 0.5f
+            val bh = b.currentHeight() * 0.5f
+            return abs(a.x - b.x) < (aw + bw) && abs(a.y - b.y) < (ah + bh)
+        }
+        val aCol = if (a.isStaticBody) a.meshCollider else null
+        val bCol = if (b.isStaticBody) b.meshCollider else null
+        if (bCol != null && aCol == null) {
+            b.colliderTransform(tmpColliderMat)
+            return bCol.overlapsBox(tmpColliderMat, a.x, a.y, a.z, a.currentWidth() * 0.5f, a.currentHeight() * 0.5f, a.currentDepth() * 0.5f)
+        }
+        if (aCol != null && bCol == null) {
+            a.colliderTransform(tmpColliderMat)
+            return aCol.overlapsBox(tmpColliderMat, b.x, b.y, b.z, b.currentWidth() * 0.5f, b.currentHeight() * 0.5f, b.currentDepth() * 0.5f)
+        }
+        return abs(a.x - b.x) < (a.currentWidth() + b.currentWidth()) * 0.5f &&
+            abs(a.y - b.y) < (a.currentHeight() + b.currentHeight()) * 0.5f &&
+            abs(a.z - b.z) < (a.currentDepth() + b.currentDepth()) * 0.5f
     }
 
     private fun spawn(owner: ObjectRuntimeState, stack: CompiledStack): ScriptFiber {
@@ -854,13 +1067,60 @@ class ScriptEngine(
                 fiber.pc++
             }
             "say_text" -> {
-                val txt = brick.str("text").trim().takeIf { it.isNotEmpty() }
+                val txt = evalText(obj, brick.str("text")).trim().takeIf { it.isNotEmpty() }
                 for (t in resolvePhysicsTargets(obj, brick.str("target"))) t.speechText = txt
                 fiber.pc++
             }
             "set_text" -> {
-                val txt = brick.str("text").takeIf { it.isNotBlank() }
+                val txt = evalText(obj, brick.str("text")).takeIf { it.isNotBlank() }
                 for (t in resolvePhysicsTargets(obj, brick.str("target"))) t.overlayText = txt
+                fiber.pc++
+            }
+            "change_text" -> {
+                val add = evalText(obj, brick.str("text"))
+                for (t in resolvePhysicsTargets(obj, brick.str("target"))) {
+                    t.overlayText = ((t.overlayText ?: "") + add).takeIf { it.isNotBlank() }
+                }
+                fiber.pc++
+            }
+            "show_text" -> {
+                for (t in resolvePhysicsTargets(obj, brick.str("target"))) {
+                    brick.params["x"]?.let { rawX -> t.overlayTextX = evalNumber(obj, rawX, t.overlayTextX) }
+                    brick.params["y"]?.let { rawY -> t.overlayTextY = evalNumber(obj, rawY, t.overlayTextY) }
+                    t.overlayTextUseCustomPos = true
+                    t.overlayTextVisible = true
+                }
+                fiber.pc++
+            }
+            "hide_text" -> {
+                for (t in resolvePhysicsTargets(obj, brick.str("target"))) {
+                    t.overlayTextVisible = false
+                }
+                fiber.pc++
+            }
+            "set_text_pos" -> {
+                for (t in resolvePhysicsTargets(obj, brick.str("target"))) {
+                    t.overlayTextX = evalNumber(obj, brick.str("x", t.overlayTextX.toString()), t.overlayTextX)
+                    t.overlayTextY = evalNumber(obj, brick.str("y", t.overlayTextY.toString()), t.overlayTextY)
+                    t.overlayTextUseCustomPos = true
+                }
+                fiber.pc++
+            }
+            "set_text_size" -> {
+                for (t in resolvePhysicsTargets(obj, brick.str("target"))) {
+                    t.overlayTextSize = evalNumber(obj, brick.str("size", "28"), t.overlayTextSize).coerceIn(6f, 200f)
+                }
+                fiber.pc++
+            }
+            "set_text_font" -> {
+                val rawFont = brick.str("font").trim()
+                val normalized = if (
+                    rawFont.equals("По умолчанию", ignoreCase = true) ||
+                    rawFont.equals("Default", ignoreCase = true)
+                ) "" else rawFont
+                for (t in resolvePhysicsTargets(obj, brick.str("target"))) {
+                    t.overlayTextFont = normalized
+                }
                 fiber.pc++
             }
             "set_look" -> {
@@ -901,6 +1161,41 @@ class ScriptEngine(
                 }
                 fiber.pc++
             }
+            "go_to_front_layer" -> {
+                val maxLayer = objects.maxOfOrNull { it.layer } ?: 0
+                for (t in resolvePhysicsTargets(obj, brick.str("target"))) {
+                    t.layer = maxLayer + 1
+                }
+                fiber.pc++
+            }
+            "go_to_back_layer" -> {
+                val minLayer = objects.minOfOrNull { it.layer } ?: 0
+                for (t in resolvePhysicsTargets(obj, brick.str("target"))) {
+                    t.layer = minLayer - 1
+                }
+                fiber.pc++
+            }
+            "change_layer" -> {
+                val deltaLayer = evalNumber(obj, brick.str("delta", "1"), 1f).roundToInt()
+                for (t in resolvePhysicsTargets(obj, brick.str("target"))) {
+                    t.layer += deltaLayer
+                }
+                fiber.pc++
+            }
+            "set_layer" -> {
+                val targetLayer = evalNumber(obj, brick.str("layer", "0"), 0f).roundToInt()
+                for (t in resolvePhysicsTargets(obj, brick.str("target"))) {
+                    t.layer = targetLayer
+                }
+                fiber.pc++
+            }
+            "set_sky" -> {
+                val mode = evalText(obj, brick.str("mode", "цвет"))
+                val color = evalText(obj, brick.str("color", "небо"))
+                val image = evalText(obj, brick.str("image"))
+                onSetSky(mode, color, image)
+                fiber.pc++
+            }
 
             // ---------- Звуки ----------
             "play_sound" -> {
@@ -909,18 +1204,18 @@ class ScriptEngine(
                 fiber.pc++
             }
             "stop_sounds" -> {
-                for (s in loadedSounds.values) {
-                    try { s.stop() } catch (_: Exception) {}
-                }
+                stopAllAudio()
                 fiber.pc++
             }
             "set_volume" -> {
                 globalVolume = (evalNumber(obj, brick.str("vol", "100"), 100f) / 100f).coerceIn(0f, 1f)
+                updateActiveMusicVolume()
                 fiber.pc++
             }
             "change_volume" -> {
                 val deltaVol = evalNumber(obj, brick.str("delta", "-10"), -10f) / 100f
                 globalVolume = (globalVolume + deltaVol).coerceIn(0f, 1f)
+                updateActiveMusicVolume()
                 fiber.pc++
             }
 
@@ -1006,8 +1301,14 @@ class ScriptEngine(
                 val mx = evalNumber(obj, brick.str("x", "0"), 0f)
                 val my = evalNumber(obj, brick.str("y", "0"), 0f)
                 val mz = evalNumber(obj, brick.str("z", "0"), 0f)
+                val rx = evalNumber(obj, brick.str("rotX", "0"), 0f)
+                val ry = evalNumber(obj, brick.str("rotY", "0"), 0f)
+                val rz = evalNumber(obj, brick.str("rotZ", "0"), 0f)
+                val sx = evalNumber(obj, brick.str("sx", "100"), 100f).coerceAtLeast(1f)
+                val sy = evalNumber(obj, brick.str("sy", "100"), 100f).coerceAtLeast(1f)
+                val sz = evalNumber(obj, brick.str("sz", "100"), 100f).coerceAtLeast(1f)
                 if (modelName.isNotEmpty()) {
-                    onSpawnModel(modelName, mx, my, mz)
+                    onSpawnModel(modelName, mx, my, mz, rx, ry, rz, sx, sy, sz)
                 }
                 fiber.pc++
             }
@@ -1176,22 +1477,20 @@ class ScriptEngine(
                 val sx = evalNumber(obj, brick.str("sx", "100"), 100f).coerceAtLeast(1f)
                 val sy = evalNumber(obj, brick.str("sy", "100"), 100f).coerceAtLeast(1f)
                 val sz = evalNumber(obj, brick.str("sz", "100"), 100f).coerceAtLeast(1f)
-                onCreatePrimitive(shape, primName, px, py, pz, sx, sy, sz)
+                val rx = evalNumber(obj, brick.str("rotX", "0"), 0f)
+                val ry = evalNumber(obj, brick.str("rotY", "0"), 0f)
+                val rz = evalNumber(obj, brick.str("rotZ", "0"), 0f)
+                onCreatePrimitive(shape, primName, px, py, pz, sx, sy, sz, rx, ry, rz)
                 fiber.pc++
             }
             "set_object_size" -> {
-                val targetName = brick.str("target").trim()
                 val sx = evalNumber(obj, brick.str("sx", "100"), 100f).coerceIn(1f, 5000f)
                 val sy = evalNumber(obj, brick.str("sy", "100"), 100f).coerceIn(1f, 5000f)
                 val sz = evalNumber(obj, brick.str("sz", "100"), 100f).coerceIn(1f, 5000f)
-                if (targetName.isNotEmpty()) {
-                    for (t in objects) {
-                        if (t.name.equals(targetName, ignoreCase = true)) {
-                            t.scaleXPercent = sx
-                            t.scaleYPercent = sy
-                            t.scaleZPercent = sz
-                        }
-                    }
+                for (t in resolvePhysicsTargets(obj, brick.str("target"))) {
+                    t.scaleXPercent = sx
+                    t.scaleYPercent = sy
+                    t.scaleZPercent = sz
                 }
                 fiber.pc++
             }
@@ -1373,21 +1672,44 @@ class ScriptEngine(
             "enable_physics" -> {
                 val mode = brick.str("type").trim().lowercase()
                 val isStatic = mode.contains("стат") || mode.contains("static")
-                for (t in resolvePhysicsTargets(obj, brick.str("target"))) {
-                    t.physicsEnabled = true
-                    t.isStaticBody = isStatic
-                    if (isStatic) {
-                        t.vx = 0f
-                        t.vy = 0f
+                val rawTarget = brick.str("target")
+                val targets = resolvePhysicsTargets(obj, rawTarget)
+                if (targets.isEmpty()) {
+                    queuePendingPhysicsIfNamed(rawTarget) {
+                        it.physicsEnabled = true
+                        it.isStaticBody = isStatic
+                        if (isStatic) {
+                            it.setVx = 0f; it.setVy = 0f; it.addVx = 0f; it.addVy = 0f
+                        }
+                    }
+                } else {
+                    for (t in targets) {
+                        t.physicsEnabled = true
+                        t.isStaticBody = isStatic
+                        if (isStatic) {
+                            t.vx = 0f
+                            t.vy = 0f
+                            t.vz = 0f
+                        }
                     }
                 }
                 fiber.pc++
             }
             "disable_physics" -> {
-                for (t in resolvePhysicsTargets(obj, brick.str("target"))) {
-                    t.physicsEnabled = false
-                    t.vx = 0f
-                    t.vy = 0f
+                val rawTarget = brick.str("target")
+                val targets = resolvePhysicsTargets(obj, rawTarget)
+                if (targets.isEmpty()) {
+                    queuePendingPhysicsIfNamed(rawTarget) {
+                        it.physicsEnabled = false
+                        it.setVx = 0f; it.setVy = 0f; it.addVx = 0f; it.addVy = 0f
+                    }
+                } else {
+                    for (t in targets) {
+                        t.physicsEnabled = false
+                        t.vx = 0f
+                        t.vy = 0f
+                        t.vz = 0f
+                    }
                 }
                 fiber.pc++
             }
@@ -1399,40 +1721,136 @@ class ScriptEngine(
             "set_velocity" -> {
                 val vx = evalNumber(obj, brick.str("vx", "0"), 0f)
                 val vy = evalNumber(obj, brick.str("vy", "0"), 0f)
-                for (t in resolvePhysicsTargets(obj, brick.str("target"))) {
-                    t.vx = vx
-                    t.vy = vy
+                val rawTarget = brick.str("target")
+                val targets = resolvePhysicsTargets(obj, rawTarget)
+                if (targets.isEmpty()) {
+                    queuePendingPhysicsIfNamed(rawTarget) {
+                        it.setVx = vx; it.setVy = vy; it.addVx = 0f; it.addVy = 0f
+                    }
+                } else {
+                    for (t in targets) {
+                        t.vx = vx
+                        t.vy = vy
+                    }
                 }
                 fiber.pc++
             }
             "add_impulse" -> {
                 val fx = evalNumber(obj, brick.str("fx", "0"), 0f)
                 val fy = evalNumber(obj, brick.str("fy", "350"), 350f)
-                for (t in resolvePhysicsTargets(obj, brick.str("target"))) {
-                    t.vx += fx
-                    t.vy += fy
+                val rawTarget = brick.str("target")
+                val targets = resolvePhysicsTargets(obj, rawTarget)
+                if (targets.isEmpty()) {
+                    queuePendingPhysicsIfNamed(rawTarget) {
+                        it.addVx += fx; it.addVy += fy
+                    }
+                } else {
+                    for (t in targets) {
+                        t.vx += fx
+                        t.vy += fy
+                    }
                 }
                 fiber.pc++
             }
             "set_bounce" -> {
                 val b = evalNumber(obj, brick.str("bounce", "0.4"), 0.4f).coerceIn(0f, 1f)
-                for (t in resolvePhysicsTargets(obj, brick.str("target"))) {
-                    t.bounce = b
+                val rawTarget = brick.str("target")
+                val targets = resolvePhysicsTargets(obj, rawTarget)
+                if (targets.isEmpty()) {
+                    queuePendingPhysicsIfNamed(rawTarget) { it.bounce = b }
+                } else {
+                    for (t in targets) {
+                        t.bounce = b
+                    }
                 }
                 fiber.pc++
             }
             "set_friction" -> {
                 val f = evalNumber(obj, brick.str("friction", "0.15"), 0.15f).coerceIn(0f, 1f)
-                for (t in resolvePhysicsTargets(obj, brick.str("target"))) {
-                    t.friction = f
+                val rawTarget = brick.str("target")
+                val targets = resolvePhysicsTargets(obj, rawTarget)
+                if (targets.isEmpty()) {
+                    queuePendingPhysicsIfNamed(rawTarget) { it.friction = f }
+                } else {
+                    for (t in targets) {
+                        t.friction = f
+                    }
                 }
                 fiber.pc++
             }
             "stop_physics" -> {
-                for (t in resolvePhysicsTargets(obj, brick.str("target"))) {
-                    t.vx = 0f
-                    t.vy = 0f
+                val rawTarget = brick.str("target")
+                val targets = resolvePhysicsTargets(obj, rawTarget)
+                if (targets.isEmpty()) {
+                    queuePendingPhysicsIfNamed(rawTarget) {
+                        it.setVx = 0f; it.setVy = 0f; it.addVx = 0f; it.addVy = 0f
+                    }
+                } else {
+                    for (t in targets) {
+                        t.vx = 0f
+                        t.vy = 0f
+                        t.vz = 0f
+                    }
                 }
+                fiber.pc++
+            }
+
+            // ---------- Свет ----------
+            "create_point_light" -> {
+                val lname = brick.str("name", "свет1").trim().ifEmpty { "свет1" }
+                val lx = evalNumber(obj, brick.str("x", "0"), 0f)
+                val ly = evalNumber(obj, brick.str("y", "220"), 220f)
+                val lz = evalNumber(obj, brick.str("z", "180"), 180f)
+                val lcolor = brick.str("color", "белый")
+                val lintensity = evalNumber(obj, brick.str("intensity", "1.5"), 1.5f).coerceIn(0f, 50f)
+                val lrange = evalNumber(obj, brick.str("range", "600"), 600f).coerceIn(10f, 10000f)
+                onCreatePointLight(lname, lx, ly, lz, lcolor, lintensity, lrange)
+                fiber.pc++
+            }
+            "create_dir_light" -> {
+                val lname = brick.str("name", "солнце1").trim().ifEmpty { "солнце1" }
+                val lx = evalNumber(obj, brick.str("x", "0"), 0f)
+                val ly = evalNumber(obj, brick.str("y", "320"), 320f)
+                val lz = evalNumber(obj, brick.str("z", "0"), 0f)
+                val rx = evalNumber(obj, brick.str("rotX", "-45"), -45f)
+                val ry = evalNumber(obj, brick.str("rotY", "-30"), -30f)
+                val lcolor = brick.str("color", "белый")
+                val lintensity = evalNumber(obj, brick.str("intensity", "1.2"), 1.2f).coerceIn(0f, 50f)
+                onCreateDirLight(lname, lx, ly, lz, rx, ry, lcolor, lintensity)
+                fiber.pc++
+            }
+            "set_ambient_light" -> {
+                val lcolor = brick.str("color", "белый")
+                val lintensity = evalNumber(obj, brick.str("intensity", "0.55"), 0.55f).coerceIn(0f, 5f)
+                onSetAmbientLight(lcolor, lintensity)
+                fiber.pc++
+            }
+            "set_light_pos" -> {
+                val lname = brick.str("name", "свет1").trim()
+                val lx = evalNumber(obj, brick.str("x", "0"), 0f)
+                val ly = evalNumber(obj, brick.str("y", "220"), 220f)
+                val lz = evalNumber(obj, brick.str("z", "180"), 180f)
+                if (lname.isNotEmpty()) onSetLightPos(lname, lx, ly, lz)
+                fiber.pc++
+            }
+            "set_light_color" -> {
+                val lname = brick.str("name", "свет1").trim()
+                val lcolor = brick.str("color", "белый")
+                if (lname.isNotEmpty()) onSetLightColor(lname, lcolor)
+                fiber.pc++
+            }
+            "set_light_intensity" -> {
+                val lname = brick.str("name", "свет1").trim()
+                val lintensity = evalNumber(obj, brick.str("intensity", "1.5"), 1.5f).coerceIn(0f, 50f)
+                val lrange = evalNumber(obj, brick.str("range", "600"), 600f).coerceIn(10f, 10000f)
+                if (lname.isNotEmpty()) onSetLightIntensity(lname, lintensity, lrange)
+                fiber.pc++
+            }
+            "toggle_light" -> {
+                val lname = brick.str("name", "свет1").trim()
+                val mode = brick.str("mode").trim().lowercase()
+                val enabled = !(mode.contains("выкл") || mode == "off" || mode == "false" || mode == "0")
+                if (lname.isNotEmpty()) onToggleLight(lname, enabled)
                 fiber.pc++
             }
 
@@ -1469,21 +1887,96 @@ class ScriptEngine(
         return spawned
     }
 
+    private fun cleanupFinishedMusics() {
+        val it = activeMusics.iterator()
+        while (it.hasNext()) {
+            val entry = it.next()
+            val done = entry.finished || try { !entry.music.isPlaying } catch (_: Exception) { true }
+            if (done) {
+                try { entry.music.dispose() } catch (_: Exception) {}
+                it.remove()
+            }
+        }
+    }
+
+    private fun updateActiveMusicVolume() {
+        GameMenuBridge.onSetVolume?.invoke(globalVolume)
+        cleanupFinishedMusics()
+        for (entry in activeMusics) {
+            try { entry.music.volume = globalVolume } catch (_: Exception) {}
+        }
+    }
+
+    private fun stopAllAudio() {
+        GameMenuBridge.onStopSounds?.invoke()
+        for (entry in activeMusics) {
+            try { entry.music.stop() } catch (_: Exception) {}
+            try { entry.music.dispose() } catch (_: Exception) {}
+        }
+        activeMusics.clear()
+        for (s in loadedSounds.values) {
+            try { s.stop() } catch (_: Exception) {}
+        }
+    }
+
     private fun playSound(name: String) {
-        if (soundFiles.isEmpty()) return
-        val file = soundFiles.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
-            ?: if (name.isBlank() || name.equals("звук", ignoreCase = true) || name.equals("sound", ignoreCase = true)) {
+        if (soundFiles.isEmpty()) {
+            GameMenuBridge.lastAudioError = "В сцене нет звуков"
+            return
+        }
+        val cleanName = name.trim().trim('"', '\'')
+        val file = soundFiles.entries.firstOrNull { it.key.equals(cleanName, ignoreCase = true) }?.value
+            ?: soundFiles.entries.firstOrNull {
+                cleanName.isNotEmpty() &&
+                    it.key.substringBeforeLast('.').equals(cleanName.substringBeforeLast('.'), ignoreCase = true)
+            }?.value
+            ?: if (cleanName.isBlank() || cleanName.equals("звук", ignoreCase = true) || cleanName.equals("sound", ignoreCase = true)) {
                 soundFiles.values.firstOrNull()
             } else {
                 null
-            } ?: return
+            }
+        if (file == null) {
+            GameMenuBridge.lastAudioError = "Звук не найден: $cleanName"
+            return
+        }
+
+        // На Android отправляем звук в нативный главный поток (ExoPlayer / MediaPlayer)
+        val bridgePlay = GameMenuBridge.onPlaySound
+        if (bridgePlay != null) {
+            bridgePlay(file.file().absolutePath, globalVolume)
+            return
+        }
+
+        cleanupFinishedMusics()
+
+        // Резерв для ПК: libGDX Music -> Sound
+        try {
+            while (activeMusics.size >= 8) {
+                val oldest = activeMusics.removeAt(0)
+                try { oldest.music.stop() } catch (_: Exception) {}
+                try { oldest.music.dispose() } catch (_: Exception) {}
+            }
+            val music = Gdx.audio.newMusic(file)
+            val entry = PlayingMusic(music)
+            music.isLooping = false
+            music.volume = globalVolume
+            music.setOnCompletionListener { entry.finished = true }
+            activeMusics.add(entry)
+            music.play()
+            GameMenuBridge.lastAudioError = null
+            return
+        } catch (e: Exception) {
+            Gdx.app?.error("YouBlock", "Music playback failed for '$cleanName', falling back to Sound", e)
+        }
 
         try {
             val key = file.file().absolutePath
             val sound = loadedSounds.getOrPut(key) { Gdx.audio.newSound(file) }
             sound.play(globalVolume)
+            GameMenuBridge.lastAudioError = null
         } catch (e: Exception) {
-            Gdx.app?.error("YouBlock", "Sound playback failed: $name", e)
+            GameMenuBridge.lastAudioError = "Ошибка звука: ${e.message ?: cleanName}"
+            Gdx.app?.error("YouBlock", "Sound playback failed: $cleanName", e)
         }
     }
 
@@ -1494,6 +1987,7 @@ class ScriptEngine(
             "z" -> FormulaEngine.Value.Num(obj.z.toDouble())
             "size", "размер" -> FormulaEngine.Value.Num(obj.scalePercent.toDouble())
             "dir", "direction", "направление" -> FormulaEngine.Value.Num(obj.directionDeg.toDouble())
+            "layer", "слой" -> FormulaEngine.Value.Num(obj.layer.toDouble())
             else -> {
                 val raw = variables[key] ?: variables.entries.firstOrNull { it.key.equals(key, ignoreCase = true) }?.value ?: return null
                 val asNum = raw.replace(',', '.').toDoubleOrNull()
@@ -1508,6 +2002,27 @@ class ScriptEngine(
 
     private fun evalNumber(obj: ObjectRuntimeState, raw: String, fallback: Float): Float {
         return FormulaEngine.evalNumber(raw, fallback) { key -> resolveFormulaValue(obj, key) }
+    }
+
+    private fun evalText(obj: ObjectRuntimeState, raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return raw
+        resolveFormulaValue(obj, trimmed)?.let { return it.asText() }
+        val hasQuotes = trimmed.contains('"') || trimmed.contains('\'')
+        val hasFormulaOps = trimmed.any { it in "+-*/%^()=<>" } ||
+            trimmed.contains("&&") || trimmed.contains("||") || trimmed.contains("!=") ||
+            trimmed.contains("≤") || trimmed.contains("≥") || trimmed.contains("≠")
+        if (hasQuotes || hasFormulaOps) {
+            var resolvedVar = false
+            val res = FormulaEngine.eval(trimmed) { key ->
+                resolveFormulaValue(obj, key)?.also { resolvedVar = true }
+            }
+            val pureMath = hasFormulaOps && trimmed.all { it.isDigit() || it.isWhitespace() || it in "+-*/%^().,×÷−" }
+            if (res != null && (hasQuotes || resolvedVar || pureMath)) {
+                return res.asText()
+            }
+        }
+        return raw
     }
 
     private fun formatNumber(value: Float): String {
@@ -1601,6 +2116,7 @@ class ScriptEngine(
         disposed = true
         activeFibers.clear()
         pendingSpawn.clear()
+        stopAllAudio()
         for (s in loadedSounds.values) {
             try { s.dispose() } catch (_: Exception) {}
         }

@@ -63,8 +63,7 @@ fun SceneEditor(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    // Редактор сцен всегда вертикальный
-    val isLandscape = false
+    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     val titleFont = FontFamily(Font(R.font.russo_one, FontWeight.Normal))
     val buttonFont = FontFamily(Font(R.font.aminahs_bold, FontWeight.Normal))
@@ -91,6 +90,7 @@ fun SceneEditor(
     var pendingModels by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var modelChoiceOpen by remember { mutableStateOf(false) }
     var pendingModelObject by remember { mutableStateOf(false) }
+    var pendingShape by remember { mutableStateOf<String?>(null) }
     var replaceTarget by remember { mutableStateOf<SceneAsset?>(null) }
     var editingObject by remember { mutableStateOf<SceneAsset?>(null) }
     var editingStandaloneScript by remember { mutableStateOf<SceneAsset?>(null) }
@@ -222,11 +222,7 @@ fun SceneEditor(
                 SceneAssetManager.TYPE_VIDEO -> pickVideo.launch("video/*")
                 SceneAssetManager.TYPE_MODELS -> pickModel.launch("*/*")
                 SceneAssetManager.TYPE_OBJECTS -> {
-                    if (sceneMode == "3d") {
-                        modelChoiceOpen = true
-                    } else {
-                        pickImage.launch("image/*")
-                    }
+                    if (sceneMode == "3d") modelChoiceOpen = true else pickImage.launch("image/*")
                 }
                 else -> pickImage.launch("image/*")
             }
@@ -451,18 +447,17 @@ fun SceneEditor(
         }
     }
 
-    // ---------- Выбор для 3D объекта: из файлов или уже добавленная ----------
+    // ---------- Добавление объекта: файлы / библиотека / галерея / фигуры ----------
     if (modelChoiceOpen) {
-        ChoiceDialog(
-            title = LanguageManager.get("model_choice_title"),
-            first = LanguageManager.get("model_from_files"),
-            second = LanguageManager.get("model_from_library"),
-            onFirst = {
+        AddObjectDialog(
+            title = LanguageManager.get(if (sceneMode == "3d") "model_choice_title" else "new_object_title"),
+            is3d = sceneMode == "3d",
+            onFromFiles = {
                 modelChoiceOpen = false
                 pendingModelObject = true
                 pickModel.launch("*/*")
             },
-            onSecond = {
+            onFromLibrary = {
                 modelChoiceOpen = false
                 if (sceneDir != null && SceneAssetManager.load(sceneDir, SceneAssetManager.TYPE_MODELS).isEmpty()) {
                     activeTab = "models"
@@ -471,7 +466,61 @@ fun SceneEditor(
                     modelPickerOpen = true
                 }
             },
+            onFromGallery = {
+                modelChoiceOpen = false
+                pickImage.launch("image/*")
+            },
+            onCreateShape = { shape ->
+                modelChoiceOpen = false
+                pendingShape = shape
+            },
             onDismiss = { modelChoiceOpen = false }
+        )
+    }
+
+    pendingShape?.let { shape ->
+        val dir = sceneDir
+        val baseLabel = LanguageManager.get(
+            when (shape) {
+                "circle" -> "shape_name_circle"
+                "triangle" -> "shape_name_triangle"
+                "cylinder" -> "shape_name_cylinder"
+                else -> "shape_name_square"
+            }
+        )
+        val defaultName = remember(shape, assets) {
+            var n = 1
+            while (assets.any { it.name.equals("$baseLabel $n", ignoreCase = true) }) n++
+            "$baseLabel $n"
+        }
+        NameInputDialog(
+            title = LanguageManager.get(
+                when (shape) {
+                    "circle" -> "shape_circle"
+                    "triangle" -> "shape_triangle"
+                    "cylinder" -> "shape_cylinder"
+                    else -> "shape_square"
+                }
+            ),
+            initialName = defaultName,
+            isTaken = { n -> dir != null && SceneAssetManager.isNameTaken(dir, SceneAssetManager.TYPE_OBJECTS, n) },
+            onDismiss = { pendingShape = null },
+            onConfirm = { name ->
+                pendingShape = null
+                if (dir != null) {
+                    scope.launch {
+                        val ok = withContext(Dispatchers.IO) {
+                            SceneAssetManager.addPrimitive(dir, name, shape)
+                        }
+                        if (ok) refreshTick++
+                        Toast.makeText(
+                            context,
+                            LanguageManager.get(if (ok) "options_saved" else "error_action"),
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+            }
         )
     }
 
@@ -761,6 +810,7 @@ fun SceneEditor(
                             ModelRow(
                                 name = asset.name,
                                 extra = textureActionFor(asset),
+                                primitive = asset.primitive,
                                 onAction = { action -> onAssetAction(asset, action) },
                                 onClick = { editingObject = asset }
                             )
@@ -856,6 +906,20 @@ fun SceneEditor(
                                             modifier = Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(8.dp)),
                                             contentScale = ContentScale.Crop
                                         )
+                                    } else if (!asset.primitive.isNullOrBlank()) {
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(bgColor),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            PrimitiveShapeIcon(
+                                                shape = asset.primitive,
+                                                modifier = Modifier.size(64.dp)
+                                            )
+                                        }
                                     } else {
                                         Image(
                                             painter = painterResource(id = R.drawable.defscene),
@@ -907,7 +971,7 @@ fun SceneEditor(
             sceneDir = sceneDir,
             sceneName = scene.name,
             is3d = sceneMode == "3d",
-            isVertical = true,
+            isVertical = project.isVertical,
             onBack = {
                 showVisualEditor = false
                 refreshTick++

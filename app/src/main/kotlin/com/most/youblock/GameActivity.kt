@@ -5,6 +5,7 @@ import android.animation.AnimatorListenerAdapter
 import android.content.pm.ActivityInfo
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
+import android.media.AudioManager
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.TypedValue
@@ -43,6 +44,7 @@ class GameActivity : AndroidApplication() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         overridePendingTransition(0, 0)
+        volumeControlStream = AudioManager.STREAM_MUSIC
 
         val scenePath = intent.getStringExtra(EXTRA_SCENE_DIR)
         editorMode = intent.getBooleanExtra(EXTRA_EDITOR_MODE, false)
@@ -58,7 +60,7 @@ class GameActivity : AndroidApplication() {
                 isEn = isEn
             )
         }
-        forcedOrientation = if (isVertical) {
+        forcedOrientation = if (editorMode || isVertical) {
             ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         } else {
             ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
@@ -66,10 +68,14 @@ class GameActivity : AndroidApplication() {
         applyForcedOrientation()
 
         val config = AndroidApplicationConfiguration().apply {
+            r = 8
+            g = 8
+            b = 8
+            a = 0
+            depth = 24
             useAccelerometer = false
             useCompass = false
             useImmersiveMode = true
-            depth = 24
         }
 
         val root = FrameLayout(this)
@@ -152,6 +158,9 @@ class GameActivity : AndroidApplication() {
         }
         val camSnap = SceneEditorBridge.cameraSnapshot
         val objSnaps = SceneEditorBridge.transformSnapshots.toMap()
+        val initSnaps = SceneEditorBridge.initialObjectSnapshots.toMap()
+        val is3d = SceneEditorBridge.is3d
+        val isSimulating = SceneEditorBridge.simulating
         saveExecutor.execute {
             var allOk = SceneAssetManager.saveSceneCamera(
                 dir,
@@ -167,12 +176,10 @@ class GameActivity : AndroidApplication() {
                     isCustom = true
                 )
             )
-            for ((id, t) in objSnaps) {
-                if (id.isNotEmpty()) {
-                    val saved = SceneAssetManager.saveObjectTransform(
-                        dir,
-                        id,
-                        ObjectTransformData(
+            if (!isSimulating) {
+                for ((id, t) in objSnaps) {
+                    if (id.isNotEmpty()) {
+                        val data = ObjectTransformData(
                             x = t.x,
                             y = t.y,
                             z = t.z,
@@ -182,10 +189,101 @@ class GameActivity : AndroidApplication() {
                             scaleX = t.scaleX,
                             scaleY = t.scaleY,
                             scaleZ = t.scaleZ,
-                            rotation2d = t.rotation2d
+                            rotation2d = t.rotation2d,
+                            layer = t.layer
+                        )
+                        val blockRef = SceneEditorBridge.scriptBlockRefs[id]
+                        val saved = if (blockRef != null) {
+                            val initT = blockRef.initialTransform
+                            val ok = SceneAssetManager.saveScriptBlockTransform(
+                                ScriptBlockSaveSpec(
+                                    scriptsFilePath = blockRef.scriptsFilePath,
+                                    blockId = blockRef.blockId,
+                                    blockIndex = blockRef.blockIndex,
+                                    blockType = blockRef.blockType,
+                                    targetName = blockRef.targetName,
+                                    current = data,
+                                    initial = ObjectTransformData(
+                                        x = initT.x,
+                                        y = initT.y,
+                                        z = initT.z,
+                                        rotX = initT.rotX,
+                                        rotY = initT.rotY,
+                                        rotZ = initT.rotZ,
+                                        scaleX = initT.scaleX,
+                                        scaleY = initT.scaleY,
+                                        scaleZ = initT.scaleZ,
+                                        rotation2d = initT.rotation2d,
+                                        layer = initT.layer
+                                    )
+                                )
+                            )
+                            if (ok) {
+                                SceneEditorBridge.scriptBlockRefs[id] = blockRef.copy(initialTransform = t)
+                            }
+                            ok
+                        } else {
+                            val initT = initSnaps[id] ?: t
+                            val ok = SceneAssetManager.saveObjectTransformAsBlocks(
+                                sceneDir = dir,
+                                objectId = id,
+                                is3d = is3d,
+                                current = data,
+                                initial = ObjectTransformData(
+                                    x = initT.x,
+                                    y = initT.y,
+                                    z = initT.z,
+                                    rotX = initT.rotX,
+                                    rotY = initT.rotY,
+                                    rotZ = initT.rotZ,
+                                    scaleX = initT.scaleX,
+                                    scaleY = initT.scaleY,
+                                    scaleZ = initT.scaleZ,
+                                    rotation2d = initT.rotation2d,
+                                    layer = initT.layer
+                                )
+                            )
+                            if (ok) {
+                                SceneEditorBridge.initialObjectSnapshots[id] = t
+                            }
+                            ok
+                        }
+                        if (!saved) allOk = false
+                    }
+                }
+                val uiSnaps = SceneEditorBridge.uiSnapshots.toMap()
+                for ((uiId, ui) in uiSnaps) {
+                    if (ui.scriptsFilePath.isEmpty()) continue
+                    val ok = SceneAssetManager.saveUiBlockTransform(
+                        UiBlockSaveSpec(
+                            scriptsFilePath = ui.scriptsFilePath,
+                            blockId = ui.blockId,
+                            blockIndex = ui.blockIndex,
+                            blockType = ui.blockType,
+                            targetName = ui.name,
+                            x = ui.x,
+                            y = ui.y,
+                            w = ui.w,
+                            h = ui.h,
+                            size = ui.size,
+                            initX = ui.initX,
+                            initY = ui.initY,
+                            initW = ui.initW,
+                            initH = ui.initH,
+                            initSize = ui.initSize
                         )
                     )
-                    if (!saved) allOk = false
+                    if (ok) {
+                        SceneEditorBridge.uiSnapshots[uiId] = ui.copy(
+                            initX = ui.x,
+                            initY = ui.y,
+                            initW = ui.w,
+                            initH = ui.h,
+                            initSize = ui.size
+                        )
+                    } else {
+                        allOk = false
+                    }
                 }
             }
             if (showToast) {

@@ -39,6 +39,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -77,6 +78,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.rememberAsyncImagePainter
 import coil.request.ImageRequest
 import com.most.youblock.common.R
@@ -236,7 +240,19 @@ fun ObjectScriptsEditor(
         )
     }
 
-    LaunchedEffect(objectDir, sceneDir) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var resumeTick by remember { mutableIntStateOf(0) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                resumeTick++
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(objectDir, sceneDir, resumeTick) {
         val defaultLookName = if (isEn) "Look 1" else "Образ 1"
         val loadedBlocks = if (objectDir != null) {
             withContext(Dispatchers.IO) { ScriptStorage.load(objectDir) }
@@ -390,12 +406,52 @@ fun ObjectScriptsEditor(
         val def = BrickCatalog.effectiveDef(target.typeId, isStandaloneScript)
         val index = blocks.indexOfFirst { it.id == target.id }
         if (def != null && index >= 0) {
+            val isStructural = BrickCatalog.isStructural(def.typeId)
+            val elseIdx = if (def.typeId == "if_cond") BrickCatalog.findMatchingElseIndex(blocks, index) else null
+            val endIdx = if (def.typeId == "if_cond") BrickCatalog.findMatchingEndIndex(blocks, index) else null
+            val structuralHint = if (isStructural) {
+                if (isEn) {
+                    "Part of a loop or condition — deleted automatically with its start block"
+                } else {
+                    "Часть цикла или условия — удаляется автоматически вместе с началом"
+                }
+            } else {
+                null
+            }
+            val elseToggleLabel = if (def.typeId == "if_cond" && endIdx != null) {
+                if (elseIdx == null) {
+                    if (isEn) "Add «Else»" else "Добавить «Иначе»"
+                } else {
+                    if (isEn) "Remove «Else»" else "Убрать «Иначе»"
+                }
+            } else {
+                null
+            }
             BrickActionMenuDialog(
                 block = blocks[index],
                 def = def,
                 isEn = isEn,
                 canMoveUp = index > 0,
                 canMoveDown = index < blocks.lastIndex,
+                allowFreeze = !isStructural,
+                allowDuplicate = !isStructural,
+                allowDelete = !isStructural,
+                structuralHint = structuralHint,
+                elseToggleLabel = elseToggleLabel,
+                onToggleElse = if (def.typeId == "if_cond" && endIdx != null) {
+                    {
+                        val updated = blocks.toMutableList()
+                        if (elseIdx == null) {
+                            updated.add(endIdx, ScriptBlock(typeId = "else_branch"))
+                        } else {
+                            updated.removeAt(elseIdx)
+                        }
+                        persist(updated)
+                        menuBlock = null
+                    }
+                } else {
+                    null
+                },
                 onToggleFreeze = {
                     val cur = blocks[index]
                     val updated = blocks.toMutableList()
@@ -409,11 +465,7 @@ fun ObjectScriptsEditor(
                     editingBlock = cur
                 },
                 onDuplicate = {
-                    val cur = blocks[index]
-                    val copy = cur.copy(id = java.util.UUID.randomUUID().toString())
-                    val updated = blocks.toMutableList()
-                    updated.add(index + 1, copy)
-                    persist(updated)
+                    persist(BrickCatalog.duplicateWithStructure(blocks, index))
                     menuBlock = null
                 },
                 onDelete = {
@@ -422,7 +474,7 @@ fun ObjectScriptsEditor(
                     if (AppSettings.isConfirmDeleteEnabled(context)) {
                         pendingDeleteId = id
                     } else {
-                        persist(blocks.filterNot { it.id == id })
+                        persist(BrickCatalog.removeWithStructure(blocks, id))
                         Toast.makeText(context, LanguageManager.get("item_deleted"), Toast.LENGTH_SHORT).show()
                     }
                 },
@@ -603,7 +655,7 @@ fun ObjectScriptsEditor(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        persist(blocks.filterNot { it.id == idToRemove })
+                        persist(BrickCatalog.removeWithStructure(blocks, idToRemove))
                         pendingDeleteId = null
                         Toast.makeText(context, LanguageManager.get("item_deleted"), Toast.LENGTH_SHORT).show()
                     }

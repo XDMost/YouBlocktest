@@ -19,6 +19,7 @@ import android.widget.TextView
 import com.most.youblock.game.EditorAxisMode
 import com.most.youblock.game.EditorToolMode
 import com.most.youblock.game.EditorTransformSnapshot
+import com.most.youblock.game.GameMenuBridge
 import com.most.youblock.game.SceneCameraData
 import com.most.youblock.game.SceneEditorBridge
 import java.util.Locale
@@ -55,8 +56,15 @@ class SceneEditorOverlayView(
 
     private val titleView: TextView
     private val subtitleView: TextView
+    private val resetBtn: TextView
     private val orbitToggle: TextView
+    private val saveBtn: TextView
+    private val camPreviewToggle: TextView
+    private val simToggle: TextView
+    private val hitboxToggle: TextView
+    private val uiModeToggle: TextView
     private val modeBadge: TextView
+    private val bottomPanel: LinearLayout
     private val chipRow: LinearLayout
     private val hintText: TextView
     private val controlsContainer: LinearLayout
@@ -117,7 +125,7 @@ class SceneEditorOverlayView(
         titleBox.addView(subtitleView)
         topBar.addView(titleBox, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
-        val resetBtn = makeButton("⌖", textPrimary, cardBg, borderColor, minWidthDp = 48) {
+        resetBtn = makeButton("⌖", textPrimary, cardBg, borderColor, minWidthDp = 48) {
             SceneEditorBridge.enqueue(SceneEditorBridge.Command.ResetView)
         }.apply {
             contentDescription = if (isEn) "Reset view" else "Сбросить вид"
@@ -138,7 +146,7 @@ class SceneEditorOverlayView(
         }
         topBar.addView(orbitToggle, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, d(48)).apply { rightMargin = d(6) })
 
-        val saveBtn = makeButton(
+        saveBtn = makeButton(
             if (isEn) "Save" else "Сохр.",
             textPrimary,
             Color.argb(65, 76, 175, 80),
@@ -156,24 +164,99 @@ class SceneEditorOverlayView(
             LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP)
         )
 
-        // Плашка активного режима в левом верхнем углу вьюпорта
+        // Плашка активного режима и кнопки управления (тест, вид камеры, хитбоксы) в левом верхнем углу вьюпорта
+        val overlayScroll = HorizontalScrollView(context).apply {
+            isHorizontalScrollBarEnabled = false
+            clipToPadding = false
+            setPadding(d(12), 0, d(12), 0)
+        }
+        val overlayBadges = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
         modeBadge = TextView(context).apply {
             setTextColor(textSecondary)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-            setPadding(d(10), d(5), d(10), d(5))
+            setPadding(d(10), d(6), d(10), d(6))
             background = roundBg(Color.parseColor("#B81D1F22"), Color.argb(140, 74, 79, 86), 8f)
         }
+        overlayBadges.addView(modeBadge, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            rightMargin = d(8)
+        })
+        simToggle = makeButton(
+            if (isEn) "▶ Play" else "▶ Тест",
+            Color.parseColor("#FFA5D6A7"),
+            Color.argb(175, 29, 46, 31),
+            moveColor,
+            minWidthDp = 78
+        ) {
+            SceneEditorBridge.enqueue(SceneEditorBridge.Command.SetSimulating(!SceneEditorBridge.simulating))
+        }.apply {
+            textSize = 11f
+            setPadding(d(10), 0, d(10), 0)
+            contentDescription = if (isEn) "Run test simulation in editor" else "Запустить тестовую симуляцию в редакторе"
+        }
+        overlayBadges.addView(simToggle, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, d(48)).apply {
+            rightMargin = d(8)
+        })
+        camPreviewToggle = makeButton(
+            if (isEn) "Cam view" else "Вид кам.",
+            textPrimary,
+            Color.parseColor("#B81D1F22"),
+            borderColor,
+            minWidthDp = 76
+        ) {
+            SceneEditorBridge.enqueue(SceneEditorBridge.Command.SetCameraPreview(!SceneEditorBridge.cameraPreview))
+        }.apply {
+            textSize = 11f
+            setPadding(d(10), 0, d(10), 0)
+            contentDescription = if (isEn) "Preview from scene camera" else "Предпросмотр из камеры сцены"
+        }
+        overlayBadges.addView(camPreviewToggle, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, d(48)).apply {
+            rightMargin = d(8)
+        })
+        hitboxToggle = makeButton(
+            if (isEn) "Hitboxes" else "Хитбоксы",
+            textPrimary,
+            Color.parseColor("#B81D1F22"),
+            borderColor,
+            minWidthDp = 82
+        ) {
+            GameMenuBridge.showHitboxes = !GameMenuBridge.showHitboxes
+            refreshUi(forceSliders = false)
+        }.apply {
+            textSize = 11f
+            setPadding(d(10), 0, d(10), 0)
+            contentDescription = if (isEn) "Toggle hitbox visualization" else "Показать или скрыть хитбоксы"
+        }
+        overlayBadges.addView(hitboxToggle, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, d(48)).apply {
+            rightMargin = d(8)
+        })
+        uiModeToggle = makeButton(
+            if (isEn) "UI" else "UI",
+            textPrimary,
+            Color.parseColor("#B81D1F22"),
+            borderColor,
+            minWidthDp = 56
+        ) {
+            SceneEditorBridge.enqueue(SceneEditorBridge.Command.SetUiEditMode(!SceneEditorBridge.uiEditMode))
+        }.apply {
+            textSize = 11f
+            setPadding(d(12), 0, d(12), 0)
+            contentDescription = if (isEn) "Edit screen UI elements" else "Редактировать UI элементы на экране"
+        }
+        overlayBadges.addView(uiModeToggle, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, d(48)))
+        overlayScroll.addView(overlayBadges)
         addView(
-            modeBadge,
-            LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply {
+            overlayScroll,
+            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP).apply {
                 topMargin = d(72)
-                leftMargin = d(12)
             }
         )
 
         // ---------- Нижняя панель ----------
-        val bottomPanel = LinearLayout(context).apply {
+        bottomPanel = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(panelBg)
             setPadding(0, d(8), 0, d(10))
@@ -293,10 +376,144 @@ class SceneEditorOverlayView(
         val tool = SceneEditorBridge.tool
         val axis = SceneEditorBridge.axis
         val orbit = SceneEditorBridge.orbitMode
+        val simulating = SceneEditorBridge.simulating
+        val showHitboxes = GameMenuBridge.showHitboxes
         val items = SceneEditorBridge.objectItems
         val tColor = activeToolColor(tool)
 
-        subtitleView.text = "${SceneEditorBridge.sceneName} · ${if (is3d) "3D" else "2D"}"
+        subtitleView.text = if (simulating) {
+            "${SceneEditorBridge.sceneName} · ${if (isEn) "Simulation" else "Симуляция"}"
+        } else {
+            "${SceneEditorBridge.sceneName} · ${if (is3d) "3D" else "2D"}"
+        }
+
+        val uiMode = SceneEditorBridge.uiEditMode
+        val selUiId = SceneEditorBridge.selectedUiId
+        val uiItems = SceneEditorBridge.uiElements
+
+        // Скрываем инструменты редактирования на время живой симуляции
+        resetBtn.visibility = if (simulating || uiMode) View.GONE else View.VISIBLE
+        orbitToggle.visibility = if (simulating || uiMode) View.GONE else View.VISIBLE
+        saveBtn.visibility = if (simulating) View.GONE else View.VISIBLE
+        camPreviewToggle.visibility = if (simulating || uiMode) View.GONE else View.VISIBLE
+        uiModeToggle.visibility = if (simulating) View.GONE else View.VISIBLE
+        bottomPanel.visibility = if (simulating) View.GONE else View.VISIBLE
+
+        // Кнопка тестовой симуляции
+        simToggle.text = if (simulating) {
+            if (isEn) "■ Stop" else "■ Стоп"
+        } else {
+            if (isEn) "▶ Play" else "▶ Тест"
+        }
+        simToggle.setTextColor(if (simulating) Color.parseColor("#FFEF9A9A") else Color.parseColor("#FFA5D6A7"))
+        simToggle.background = roundBg(
+            if (simulating) Color.argb(190, 92, 26, 26) else Color.argb(175, 29, 46, 31),
+            if (simulating) axisXColor else moveColor,
+            10f
+        )
+
+        // Кнопка отображения хитбоксов (синий — статичные, красный — динамичные)
+        hitboxToggle.text = if (isEn) "Hitboxes" else "Хитбоксы"
+        hitboxToggle.setTextColor(if (showHitboxes) Color.parseColor("#FF90CAF9") else textPrimary)
+        hitboxToggle.background = roundBg(
+            if (showHitboxes) Color.argb(145, 24, 62, 108) else Color.parseColor("#B81D1F22"),
+            if (showHitboxes) scaleColor else borderColor,
+            10f
+        )
+
+        val uiAccent = Color.parseColor("#FF7C6DF7")
+        uiModeToggle.text = if (uiMode) {
+            if (isEn) "3D/2D" else "Сцена"
+        } else {
+            if (isEn) "UI" else "UI"
+        }
+        uiModeToggle.setTextColor(if (uiMode) Color.parseColor("#FFD2CCFF") else textPrimary)
+        uiModeToggle.background = roundBg(
+            if (uiMode) Color.argb(145, 65, 52, 155) else Color.parseColor("#B81D1F22"),
+            if (uiMode) uiAccent else borderColor,
+            10f
+        )
+
+        if (simulating) {
+            modeBadge.text = if (isEn) "LIVE TEST" else "ТЕСТ"
+            modeBadge.setTextColor(Color.parseColor("#FFA5D6A7"))
+            return
+        }
+
+        if (uiMode) {
+            val selUi = selUiId?.let { id -> uiItems.firstOrNull { it.id == id } }
+            modeBadge.text = if (selUi != null) {
+                "UI · ${selUi.name.ifBlank { selUi.kind }}"
+            } else {
+                if (isEn) "UI MODE" else "РЕЖИМ UI"
+            }
+            modeBadge.setTextColor(Color.parseColor("#FFD2CCFF"))
+            subtitleView.text = "${SceneEditorBridge.sceneName} · UI"
+
+            val uiSig = "UI|$selUiId|${uiItems.joinToString(",") { "${it.id}:${it.kind}:${it.name}" }}"
+            val uiStructChanged = uiSig != lastRenderedSignature
+            if (uiStructChanged) {
+                lastRenderedSignature = uiSig
+                chipRow.removeAllViews()
+                for (el in uiItems) {
+                    val isSel = el.id == selUiId
+                    val icon = when (el.kind) {
+                        "joystick" -> "◎"
+                        "textfield" -> "▭"
+                        "variable" -> "∑"
+                        "video" -> "▶"
+                        else -> "T"
+                    }
+                    val title = "$icon ${el.name.ifBlank { el.kind }}"
+                    val chip = makeButton(
+                        title,
+                        if (isSel) Color.WHITE else textSecondary,
+                        if (isSel) Color.argb(120, 109, 93, 246) else cardBg,
+                        if (isSel) uiAccent else borderColor,
+                        minWidthDp = 76
+                    ) {
+                        val target = if (isSel) null else el.id
+                        SceneEditorBridge.enqueue(SceneEditorBridge.Command.SelectUi(target))
+                    }.apply { setPadding(d(12), 0, d(12), 0) }
+                    chipRow.addView(chip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, d(48)).apply { rightMargin = d(8) })
+                }
+
+                toolRow.visibility = View.GONE
+                axisRow.visibility = View.GONE
+                if (selUi == null) {
+                    hintText.text = if (uiItems.isEmpty()) {
+                        if (isEn) "Add joystick, textfield, text, variable or video blocks in scripts first"
+                        else "Сначала добавьте в скрипты блоки джойстика, поля ввода, текста, переменной или видео"
+                    } else {
+                        if (isEn) "Tap a UI element to select and drag it on screen"
+                        else "Нажмите на UI-элемент, чтобы выбрать и перетаскивать его по экрану"
+                    }
+                    hintText.visibility = View.VISIBLE
+                    controlsContainer.visibility = View.GONE
+                } else {
+                    hintText.visibility = View.GONE
+                    controlsContainer.visibility = View.VISIBLE
+                }
+            }
+            if (selUi != null) {
+                val specs = currentUiSpecs(selUi.id)
+                if (uiStructChanged || forceSliders) {
+                    rebuildSlidersFromSpecs(specs)
+                } else {
+                    updateSliderValuesFromSpecs(specs)
+                }
+            }
+            return
+        }
+
+        // Возвращаем видимость tool/axis при выходе из UI-режима
+        toolRow.visibility = View.VISIBLE
+        axisRow.visibility = View.VISIBLE
+        hintText.text = if (isEn) {
+            "Tap an object to select and drag it · Drag empty space to orbit"
+        } else {
+            "Нажмите на объект для выбора и перетаскивания · Тяните пустое место для обзора"
+        }
 
         // Кнопка режима Орбита / Правка
         orbitToggle.text = if (orbit) {
@@ -308,6 +525,19 @@ class SceneEditorOverlayView(
         orbitToggle.background = roundBg(
             if (orbit) Color.argb(56, 255, 213, 79) else cardBg,
             if (orbit) cameraColor else borderColor,
+            10f
+        )
+
+        val camPreview = SceneEditorBridge.cameraPreview
+        camPreviewToggle.text = if (camPreview) {
+            if (isEn) "Exit cam" else "Из кам."
+        } else {
+            if (isEn) "Cam view" else "Вид кам."
+        }
+        camPreviewToggle.setTextColor(if (camPreview) cameraColor else textPrimary)
+        camPreviewToggle.background = roundBg(
+            if (camPreview) Color.argb(90, 255, 213, 79) else Color.parseColor("#B81D1F22"),
+            if (camPreview) cameraColor else borderColor,
             10f
         )
 
@@ -437,8 +667,23 @@ class SceneEditorOverlayView(
                         SceneEditorBridge.enqueue(SceneEditorBridge.Command.SetAxis(ax))
                     }
                     axisRow.addView(btn, LinearLayout.LayoutParams(0, d(48), 1f).apply {
-                        if (idx < axes.lastIndex) rightMargin = d(6)
+                        if (idx < axes.lastIndex || (is3d && selId == SceneEditorBridge.CAMERA_ID)) rightMargin = d(6)
                     })
+                }
+                if (is3d && selId == SceneEditorBridge.CAMERA_ID) {
+                    val aimBtn = makeButton(
+                        if (isEn) "Aim" else "На цель",
+                        cameraColor,
+                        Color.argb(56, 255, 213, 79),
+                        cameraColor,
+                        minWidthDp = 72
+                    ) {
+                        SceneEditorBridge.enqueue(SceneEditorBridge.Command.AimCameraAtCenter)
+                    }.apply {
+                        setPadding(d(10), 0, d(10), 0)
+                        contentDescription = if (isEn) "Aim camera at scene" else "Направить камеру на сцену"
+                    }
+                    axisRow.addView(aimBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, d(48)))
                 }
             }
         }
@@ -562,16 +807,44 @@ class SceneEditorOverlayView(
                     )
                 }
                 EditorToolMode.SCALE -> buildList {
-                    add(SliderSpec("osx", "SX", t.scaleX, 0.1f, 5f, axisXColor, true) {
+                    val avg = if (is3d) {
+                        (t.scaleX + t.scaleY + t.scaleZ) / 3f
+                    } else {
+                        (t.scaleX + t.scaleY) / 2f
+                    }
+                    add(SliderSpec("os_all", if (isEn) "All" else "Все", avg, 0.1f, 10f, scaleColor, true) { newVal ->
+                        val cur = SceneEditorBridge.transformSnapshots[selId] ?: EditorTransformSnapshot()
+                        val curAvg = if (is3d) {
+                            (cur.scaleX + cur.scaleY + cur.scaleZ) / 3f
+                        } else {
+                            (cur.scaleX + cur.scaleY) / 2f
+                        }
+                        val next = if (curAvg > 0.001f) {
+                            val ratio = newVal / curAvg
+                            cur.copy(
+                                scaleX = (cur.scaleX * ratio).coerceIn(0.05f, 20f),
+                                scaleY = (cur.scaleY * ratio).coerceIn(0.05f, 20f),
+                                scaleZ = if (is3d) (cur.scaleZ * ratio).coerceIn(0.05f, 20f) else cur.scaleZ
+                            )
+                        } else {
+                            cur.copy(
+                                scaleX = newVal.coerceIn(0.05f, 20f),
+                                scaleY = newVal.coerceIn(0.05f, 20f),
+                                scaleZ = if (is3d) newVal.coerceIn(0.05f, 20f) else cur.scaleZ
+                            )
+                        }
+                        SceneEditorBridge.enqueue(SceneEditorBridge.Command.UpdateObject(selId, next))
+                    })
+                    add(SliderSpec("osx", "SX", t.scaleX, 0.1f, 10f, axisXColor, true) {
                         val cur = SceneEditorBridge.transformSnapshots[selId] ?: EditorTransformSnapshot()
                         SceneEditorBridge.enqueue(SceneEditorBridge.Command.UpdateObject(selId, cur.copy(scaleX = it)))
                     })
-                    add(SliderSpec("osy", "SY", t.scaleY, 0.1f, 5f, axisYColor, true) {
+                    add(SliderSpec("osy", "SY", t.scaleY, 0.1f, 10f, axisYColor, true) {
                         val cur = SceneEditorBridge.transformSnapshots[selId] ?: EditorTransformSnapshot()
                         SceneEditorBridge.enqueue(SceneEditorBridge.Command.UpdateObject(selId, cur.copy(scaleY = it)))
                     })
                     if (is3d) {
-                        add(SliderSpec("osz", "SZ", t.scaleZ, 0.1f, 5f, axisZColor, true) {
+                        add(SliderSpec("osz", "SZ", t.scaleZ, 0.1f, 10f, axisZColor, true) {
                             val cur = SceneEditorBridge.transformSnapshots[selId] ?: EditorTransformSnapshot()
                             SceneEditorBridge.enqueue(SceneEditorBridge.Command.UpdateObject(selId, cur.copy(scaleZ = it)))
                         })
@@ -581,9 +854,46 @@ class SceneEditorOverlayView(
         }
     }
 
+    private fun currentUiSpecs(uiId: String): List<SliderSpec> {
+        val el = SceneEditorBridge.uiSnapshots[uiId] ?: return emptyList()
+        return buildList {
+            add(SliderSpec("ux", "X", el.x, -800f, 800f, axisXColor, false) {
+                val cur = SceneEditorBridge.uiSnapshots[uiId] ?: return@SliderSpec
+                SceneEditorBridge.enqueue(SceneEditorBridge.Command.UpdateUiElement(uiId, it, cur.y, cur.w, cur.h, cur.size))
+            })
+            add(SliderSpec("uy", "Y", el.y, -600f, 600f, axisYColor, false) {
+                val cur = SceneEditorBridge.uiSnapshots[uiId] ?: return@SliderSpec
+                SceneEditorBridge.enqueue(SceneEditorBridge.Command.UpdateUiElement(uiId, cur.x, it, cur.w, cur.h, cur.size))
+            })
+            when (el.kind) {
+                "joystick" -> add(SliderSpec("usize", if (isEn) "Size" else "Разм.", el.size, 50f, 360f, scaleColor, false) {
+                    val cur = SceneEditorBridge.uiSnapshots[uiId] ?: return@SliderSpec
+                    SceneEditorBridge.enqueue(SceneEditorBridge.Command.UpdateUiElement(uiId, cur.x, cur.y, it, it, it))
+                })
+                "textfield", "video" -> {
+                    add(SliderSpec("uw", if (isEn) "W" else "Шир.", el.w, 60f, 1000f, scaleColor, false) {
+                        val cur = SceneEditorBridge.uiSnapshots[uiId] ?: return@SliderSpec
+                        SceneEditorBridge.enqueue(SceneEditorBridge.Command.UpdateUiElement(uiId, cur.x, cur.y, it, cur.h, cur.size))
+                    })
+                    add(SliderSpec("uh", if (isEn) "H" else "Выс.", el.h, 32f, 600f, rotateColor, false) {
+                        val cur = SceneEditorBridge.uiSnapshots[uiId] ?: return@SliderSpec
+                        SceneEditorBridge.enqueue(SceneEditorBridge.Command.UpdateUiElement(uiId, cur.x, cur.y, cur.w, it, cur.size))
+                    })
+                }
+                else -> add(SliderSpec("ufont", if (isEn) "Size" else "Разм.", el.size, 10f, 96f, scaleColor, false) {
+                    val cur = SceneEditorBridge.uiSnapshots[uiId] ?: return@SliderSpec
+                    SceneEditorBridge.enqueue(SceneEditorBridge.Command.UpdateUiElement(uiId, cur.x, cur.y, cur.w, cur.h, it))
+                })
+            }
+        }
+    }
+
     private fun rebuildSliders(selId: String, tool: EditorToolMode, is3d: Boolean) {
+        rebuildSlidersFromSpecs(currentSpecs(selId, tool, is3d))
+    }
+
+    private fun rebuildSlidersFromSpecs(specs: List<SliderSpec>) {
         sliderContainer.removeAllViews()
-        val specs = currentSpecs(selId, tool, is3d)
         for (spec in specs) {
             val row = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -596,7 +906,7 @@ class SceneEditorOverlayView(
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
                 typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
             }
-            row.addView(label, LinearLayout.LayoutParams(d(42), ViewGroup.LayoutParams.WRAP_CONTENT))
+            row.addView(label, LinearLayout.LayoutParams(d(46), ViewGroup.LayoutParams.WRAP_CONTENT))
 
             val valText = TextView(context).apply {
                 text = formatVal(spec.value, spec.decimals)
@@ -631,9 +941,12 @@ class SceneEditorOverlayView(
     }
 
     private fun updateSliderValues(selId: String, tool: EditorToolMode, is3d: Boolean) {
-        val specs = currentSpecs(selId, tool, is3d)
+        updateSliderValuesFromSpecs(currentSpecs(selId, tool, is3d))
+    }
+
+    private fun updateSliderValuesFromSpecs(specs: List<SliderSpec>) {
         if (sliderContainer.childCount != specs.size) {
-            rebuildSliders(selId, tool, is3d)
+            rebuildSlidersFromSpecs(specs)
             return
         }
         suppressSliderCallback = true

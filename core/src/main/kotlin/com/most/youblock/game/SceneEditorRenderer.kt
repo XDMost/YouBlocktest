@@ -6,6 +6,7 @@ import com.badlogic.gdx.graphics.GL20
 import com.badlogic.gdx.graphics.PerspectiveCamera
 import com.badlogic.gdx.graphics.glutils.ShapeRenderer
 import com.badlogic.gdx.math.MathUtils
+import com.badlogic.gdx.math.Matrix4
 import com.badlogic.gdx.math.Vector3
 import com.badlogic.gdx.math.collision.Ray
 import kotlin.math.abs
@@ -29,6 +30,11 @@ internal object SceneEditorRenderer {
     private val COLOR_MOVE = Color(0.30f, 0.69f, 0.31f, 0.96f)
     private val COLOR_ROTATE = Color(1.0f, 0.60f, 0.0f, 0.96f)
     private val COLOR_SCALE = Color(0.26f, 0.65f, 0.96f, 0.96f)
+    private val COLOR_HITBOX_STATIC = Color(0.20f, 0.56f, 1.0f, 0.92f)
+    private val COLOR_HITBOX_STATIC_FILL = Color(0.20f, 0.56f, 1.0f, 0.14f)
+    private val COLOR_HITBOX_DYNAMIC = Color(1.0f, 0.24f, 0.24f, 0.92f)
+    private val COLOR_HITBOX_DYNAMIC_FILL = Color(1.0f, 0.24f, 0.24f, 0.16f)
+    private val tmpHitboxMat = Matrix4()
 
     private fun toolColor(tool: EditorToolMode): Color = when (tool) {
         EditorToolMode.MOVE -> COLOR_MOVE
@@ -36,7 +42,7 @@ internal object SceneEditorRenderer {
         EditorToolMode.SCALE -> COLOR_SCALE
     }
 
-    private fun rotateEuler(p: Vector3, rxDeg: Float, ryDeg: Float, rzDeg: Float): Vector3 {
+    internal fun rotateEuler(p: Vector3, rxDeg: Float, ryDeg: Float, rzDeg: Float): Vector3 {
         val rz = rzDeg * MathUtils.degreesToRadians
         val cz = cos(rz); val sz = sin(rz)
         val x1 = p.x * cz - p.y * sz
@@ -58,6 +64,96 @@ internal object SceneEditorRenderer {
         )
     }
 
+    fun renderHitboxes(
+        shapes: ShapeRenderer,
+        viewCam: PerspectiveCamera,
+        states: List<ObjectRuntimeState>,
+        is3d: Boolean
+    ) {
+        val physical = states.filter { it.physicsEnabled && it.visible && !it.isLightMarker }
+        if (physical.isEmpty()) return
+
+        Gdx.gl.glDisable(GL20.GL_DEPTH_TEST)
+        Gdx.gl.glDepthMask(false)
+        Gdx.gl.glEnable(GL20.GL_BLEND)
+        Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA)
+        shapes.projectionMatrix = viewCam.combined
+
+        if (!is3d) {
+            shapes.begin(ShapeRenderer.ShapeType.Filled)
+            for (st in physical) {
+                val hw = st.currentWidth() * 0.5f
+                val hh = st.currentHeight() * 0.5f
+                shapes.color = if (st.isStaticBody) COLOR_HITBOX_STATIC_FILL else COLOR_HITBOX_DYNAMIC_FILL
+                shapes.rect(st.x - hw, st.y - hh, hw * 2f, hh * 2f)
+            }
+            shapes.end()
+        }
+
+        shapes.begin(ShapeRenderer.ShapeType.Line)
+        for (st in physical) {
+            val col = if (st.isStaticBody) COLOR_HITBOX_STATIC else COLOR_HITBOX_DYNAMIC
+            shapes.color = col
+            if (is3d) {
+                val meshCol = if (st.isStaticBody) st.meshCollider else null
+                if (meshCol != null) {
+                    st.colliderTransform(tmpHitboxMat)
+                    val tris = meshCol.debugTriangles(tmpHitboxMat)
+                    var i = 0
+                    while (i + 8 < tris.size) {
+                        val ax = tris[i]; val ay = tris[i + 1]; val az = tris[i + 2]
+                        val bx = tris[i + 3]; val by = tris[i + 4]; val bz = tris[i + 5]
+                        val cx = tris[i + 6]; val cy = tris[i + 7]; val cz = tris[i + 8]
+                        shapes.line(ax, ay, az, bx, by, bz)
+                        shapes.line(bx, by, bz, cx, cy, cz)
+                        shapes.line(cx, cy, cz, ax, ay, az)
+                        i += 9
+                    }
+                } else {
+                    val hx = st.currentWidth() * 0.5f
+                    val hy = st.currentHeight() * 0.5f
+                    val hz = st.currentDepth() * 0.5f
+                    drawAxisAlignedBox3d(shapes, st.x, st.y, st.z, hx, hy, hz)
+                }
+            } else {
+                val hw = st.currentWidth() * 0.5f
+                val hh = st.currentHeight() * 0.5f
+                shapes.rect(st.x - hw, st.y - hh, hw * 2f, hh * 2f)
+            }
+        }
+        shapes.end()
+        Gdx.gl.glDepthMask(true)
+    }
+
+    private fun drawAxisAlignedBox3d(
+        shapes: ShapeRenderer,
+        cx: Float,
+        cy: Float,
+        cz: Float,
+        hx: Float,
+        hy: Float,
+        hz: Float
+    ) {
+        val x0 = cx - hx; val x1 = cx + hx
+        val y0 = cy - hy; val y1 = cy + hy
+        val z0 = cz - hz; val z1 = cz + hz
+        // Нижняя грань
+        shapes.line(x0, y0, z0, x1, y0, z0)
+        shapes.line(x1, y0, z0, x1, y0, z1)
+        shapes.line(x1, y0, z1, x0, y0, z1)
+        shapes.line(x0, y0, z1, x0, y0, z0)
+        // Верхняя грань
+        shapes.line(x0, y1, z0, x1, y1, z0)
+        shapes.line(x1, y1, z0, x1, y1, z1)
+        shapes.line(x1, y1, z1, x0, y1, z1)
+        shapes.line(x0, y1, z1, x0, y1, z0)
+        // Вертикальные рёбра
+        shapes.line(x0, y0, z0, x0, y1, z0)
+        shapes.line(x1, y0, z0, x1, y1, z0)
+        shapes.line(x1, y0, z1, x1, y1, z1)
+        shapes.line(x0, y0, z1, x0, y1, z1)
+    }
+
     fun renderOverlay(
         shapes: ShapeRenderer,
         editorViewCam: PerspectiveCamera,
@@ -67,7 +163,10 @@ internal object SceneEditorRenderer {
         isVertical: Boolean,
         selectedId: String?,
         tool: EditorToolMode,
-        axis: EditorAxisMode
+        axis: EditorAxisMode,
+        hideCamera: Boolean = false,
+        frameWorldW: Float = 0f,
+        frameWorldH: Float = 0f
     ) {
         Gdx.gl.glDisable(GL20.GL_DEPTH_TEST)
         Gdx.gl.glDepthMask(false)
@@ -77,25 +176,36 @@ internal object SceneEditorRenderer {
         shapes.projectionMatrix = editorViewCam.combined
         shapes.begin(ShapeRenderer.ShapeType.Line)
 
-        val frameW = if (isVertical) 720f else 1280f
-        val frameH = if (isVertical) 1280f else 720f
+        val frameW = if (frameWorldW > 1f) frameWorldW else if (isVertical) 720f else 1280f
+        val frameH = if (frameWorldH > 1f) frameWorldH else if (isVertical) 1280f else 720f
         val activeColor = toolColor(tool)
 
         if (is3d) {
             drawGrid3d(shapes)
             drawAxes3d(shapes)
-            drawCameraFrustum3d(shapes, sceneCam, selectedId == SceneEditorBridge.CAMERA_ID)
+            if (!hideCamera) {
+                drawCameraFrustum3d(shapes, sceneCam, isVertical, selectedId == SceneEditorBridge.CAMERA_ID)
+            }
+            for (st in states) {
+                if (st.isLightMarker && st.visible) {
+                    drawLightGizmo3d(shapes, st, selectedId == st.sceneObject.id)
+                }
+            }
             val selState = selectedId?.let { id -> states.firstOrNull { it.sceneObject.id == id } }
             if (selState != null) {
-                drawSelectionBox3d(shapes, selState, activeColor)
+                if (!selState.isLightMarker) {
+                    drawSelectionBox3d(shapes, selState, activeColor)
+                }
                 drawGizmo3d(shapes, Vector3(selState.x, selState.y, selState.z), axis, editorViewCam.position)
-            } else if (selectedId == SceneEditorBridge.CAMERA_ID) {
+            } else if (!hideCamera && selectedId == SceneEditorBridge.CAMERA_ID) {
                 drawGizmo3d(shapes, Vector3(sceneCam.x, sceneCam.y, sceneCam.z), axis, editorViewCam.position)
             }
         } else {
             drawGrid2d(shapes, frameW, frameH)
             drawAxes2d(shapes)
-            drawCameraFrame2d(shapes, sceneCam, frameW, frameH, selectedId == SceneEditorBridge.CAMERA_ID)
+            if (!hideCamera) {
+                drawCameraFrame2d(shapes, sceneCam, frameW, frameH, selectedId == SceneEditorBridge.CAMERA_ID)
+            }
             val selState = selectedId?.let { id -> states.firstOrNull { it.sceneObject.id == id } }
             if (selState != null) {
                 drawSelectionRect2d(shapes, selState, activeColor)
@@ -110,15 +220,24 @@ internal object SceneEditorRenderer {
             val selState = selectedId?.let { id -> states.firstOrNull { it.sceneObject.id == id } }
             val origin = when {
                 selState != null -> Vector3(selState.x, selState.y, selState.z)
-                selectedId == SceneEditorBridge.CAMERA_ID -> Vector3(sceneCam.x, sceneCam.y, sceneCam.z)
+                !hideCamera && selectedId == SceneEditorBridge.CAMERA_ID -> Vector3(sceneCam.x, sceneCam.y, sceneCam.z)
                 else -> null
             }
             if (origin != null) {
                 drawGizmoCaps3d(shapes, origin, tool, axis, editorViewCam.position)
             }
-            drawCameraCore3d(shapes, sceneCam, selectedId == SceneEditorBridge.CAMERA_ID)
+            if (!hideCamera) {
+                drawCameraCore3d(shapes, sceneCam, selectedId == SceneEditorBridge.CAMERA_ID)
+            }
+            for (st in states) {
+                if (st.isLightMarker && st.visible) {
+                    drawLightCore3d(shapes, st, selectedId == st.sceneObject.id)
+                }
+            }
         } else {
-            drawCameraIcon2d(shapes, sceneCam, selectedId == SceneEditorBridge.CAMERA_ID)
+            if (!hideCamera) {
+                drawCameraIcon2d(shapes, sceneCam, selectedId == SceneEditorBridge.CAMERA_ID)
+            }
             val selState = selectedId?.let { id -> states.firstOrNull { it.sceneObject.id == id } }
             if (selState != null) {
                 drawSelectionCorners2d(shapes, selState, activeColor)
@@ -287,7 +406,7 @@ internal object SceneEditorRenderer {
         for ((a, b) in edges) shapes.line(verts[a], verts[b])
     }
 
-    private fun drawCameraFrustum3d(shapes: ShapeRenderer, cam: SceneCameraData, selected: Boolean) {
+    private fun drawCameraFrustum3d(shapes: ShapeRenderer, cam: SceneCameraData, isVertical: Boolean, selected: Boolean) {
         val pos = Vector3(cam.x, cam.y, cam.z)
         val c = if (selected) COLOR_CAMERA else COLOR_CAMERA_DIM
         shapes.color = c
@@ -304,10 +423,11 @@ internal object SceneEditorRenderer {
         )
         for ((i, j) in edges) shapes.line(b[i], b[j])
 
-        // Пирамида обзора вперёд (-Z)
-        val dist = 260f
+        // Пирамида обзора вперёд (-Z) с учётом ориентации сцены
+        val dist = 320f
         val fh = dist * tan(cam.fov.coerceIn(15f, 120f) * 0.5f * MathUtils.degreesToRadians)
-        val fw = fh * (16f / 9f)
+        val aspect = if (isVertical) (9f / 16f) else (16f / 9f)
+        val fw = fh * aspect
         val f = arrayOf(
             Vector3(-fw, -fh, -dist),
             Vector3(fw, -fh, -dist),
@@ -318,6 +438,16 @@ internal object SceneEditorRenderer {
             shapes.line(pos, f[i])
             shapes.line(f[i], f[(i + 1) % 4])
         }
+        // Центральный луч прицела, чтобы точно видеть, куда смотрит камера
+        val aimEnd = pos.cpy().add(rotateEuler(Vector3(0f, 0f, -1100f), cam.rotX, cam.rotY, cam.rotZ))
+        val crossH = rotateEuler(Vector3(24f, 0f, 0f), cam.rotX, cam.rotY, cam.rotZ)
+        val crossV = rotateEuler(Vector3(0f, 24f, 0f), cam.rotX, cam.rotY, cam.rotZ)
+        val aimMid = pos.cpy().add(rotateEuler(Vector3(0f, 0f, -dist), cam.rotX, cam.rotY, cam.rotZ))
+        shapes.color = Color(1f, 0.92f, 0.45f, if (selected) 0.85f else 0.55f)
+        shapes.line(pos, aimEnd)
+        shapes.line(aimMid.cpy().sub(crossH), aimMid.cpy().add(crossH))
+        shapes.line(aimMid.cpy().sub(crossV), aimMid.cpy().add(crossV))
+        shapes.color = c
         // Треугольник «верх» камеры
         val uL = pos.cpy().add(rotateEuler(Vector3(-24f, fh + 14f, -dist), cam.rotX, cam.rotY, cam.rotZ))
         val uR = pos.cpy().add(rotateEuler(Vector3(24f, fh + 14f, -dist), cam.rotX, cam.rotY, cam.rotZ))
@@ -331,6 +461,69 @@ internal object SceneEditorRenderer {
         shapes.color = if (selected) COLOR_CAMERA else COLOR_CAMERA_DIM
         val s = if (selected) 26f else 18f
         shapes.box(cam.x - s * 0.5f, cam.y - s * 0.5f, cam.z + s * 0.5f, s, s, s)
+    }
+
+    private fun drawCircle3d(shapes: ShapeRenderer, cx: Float, cy: Float, cz: Float, r: Float, axis: Int, segs: Int = 20) {
+        var prevX = 0f; var prevY = 0f; var prevZ = 0f
+        for (i in 0..segs) {
+            val a = (i.toFloat() / segs) * MathUtils.PI2
+            val ca = cos(a) * r
+            val sa = sin(a) * r
+            val x: Float; val y: Float; val z: Float
+            when (axis) {
+                0 -> { x = cx + ca; y = cy; z = cz + sa } // XZ
+                1 -> { x = cx + ca; y = cy + sa; z = cz } // XY
+                else -> { x = cx; y = cy + ca; z = cz + sa } // YZ
+            }
+            if (i > 0) shapes.line(prevX, prevY, prevZ, x, y, z)
+            prevX = x; prevY = y; prevZ = z
+        }
+    }
+
+    private fun drawLightGizmo3d(shapes: ShapeRenderer, st: ObjectRuntimeState, selected: Boolean) {
+        val col = Color(
+            st.lightColorR.coerceIn(0.2f, 1f),
+            st.lightColorG.coerceIn(0.2f, 1f),
+            st.lightColorB.coerceIn(0.2f, 1f),
+            if (selected) 1f else 0.78f
+        )
+        shapes.color = if (st.lightEnabled) col else Color(0.55f, 0.55f, 0.55f, 0.55f)
+        val r = if (selected) 36f else 28f
+        drawCircle3d(shapes, st.x, st.y, st.z, r, 0)
+        drawCircle3d(shapes, st.x, st.y, st.z, r, 1)
+        drawCircle3d(shapes, st.x, st.y, st.z, r, 2)
+        if (st.lightType == "dir") {
+            val dir = rotateEuler(Vector3(0f, 0f, -1f), st.rotX, st.rotY, 0f).nor()
+            val side = rotateEuler(Vector3(1f, 0f, 0f), st.rotX, st.rotY, 0f).nor()
+            val up = rotateEuler(Vector3(0f, 1f, 0f), st.rotX, st.rotY, 0f).nor()
+            val rayLen = if (selected) 210f else 150f
+            val offsets = listOf(
+                Vector3(0f, 0f, 0f),
+                side.cpy().scl(26f),
+                side.cpy().scl(-26f),
+                up.cpy().scl(26f),
+                up.cpy().scl(-26f)
+            )
+            for (o in offsets) {
+                val sx = st.x + o.x; val sy = st.y + o.y; val sz = st.z + o.z
+                shapes.line(sx, sy, sz, sx + dir.x * rayLen, sy + dir.y * rayLen, sz + dir.z * rayLen)
+            }
+        } else if (selected) {
+            shapes.color = Color(col.r, col.g, col.b, 0.30f)
+            val rangeR = st.lightRange.coerceIn(60f, 1800f)
+            drawCircle3d(shapes, st.x, st.y, st.z, rangeR, 0, 32)
+            drawCircle3d(shapes, st.x, st.y, st.z, rangeR, 1, 32)
+        }
+    }
+
+    private fun drawLightCore3d(shapes: ShapeRenderer, st: ObjectRuntimeState, selected: Boolean) {
+        shapes.color = if (st.lightEnabled) {
+            Color(st.lightColorR.coerceIn(0.3f, 1f), st.lightColorG.coerceIn(0.3f, 1f), st.lightColorB.coerceIn(0.3f, 1f), 0.96f)
+        } else {
+            Color(0.5f, 0.5f, 0.5f, 0.7f)
+        }
+        val s = if (selected) 26f else 18f
+        shapes.box(st.x - s * 0.5f, st.y - s * 0.5f, st.z + s * 0.5f, s, s, s)
     }
 
     private fun gizmoLength(origin: Vector3, viewCamPos: Vector3): Float =
@@ -391,12 +584,17 @@ internal object SceneEditorRenderer {
             }
         }
 
-        // Реальные объекты сцены
+        // Реальные объекты сцены и маркеры света
         for (st in states) {
-            val rx = maxOf(st.baseWidth * 0.5f * (st.scaleXPercent / 100f) * (st.scalePercent / 100f), 45f)
-            val ry = maxOf(st.baseHeight * 0.5f * (st.scaleYPercent / 100f) * (st.scalePercent / 100f), 45f)
-            val rz = maxOf(st.baseDepth * 0.5f * (st.scaleZPercent / 100f) * (st.scalePercent / 100f), 45f)
-            val radius = maxOf(rx, maxOf(ry, rz)) * 1.15f
+            if (!st.visible) continue
+            val radius = if (st.isLightMarker) {
+                64f
+            } else {
+                val rx = maxOf(st.baseWidth * 0.5f * (st.scaleXPercent / 100f) * (st.scalePercent / 100f), 45f)
+                val ry = maxOf(st.baseHeight * 0.5f * (st.scaleYPercent / 100f) * (st.scalePercent / 100f), 45f)
+                val rz = maxOf(st.baseDepth * 0.5f * (st.scaleZPercent / 100f) * (st.scalePercent / 100f), 45f)
+                maxOf(rx, maxOf(ry, rz)) * 1.15f
+            }
             val center = Vector3(st.x, st.y, st.z)
             raySphereDist(ray, center, radius)?.let { d ->
                 if (d < bestDist) {
@@ -430,10 +628,13 @@ internal object SceneEditorRenderer {
         sceneCam: SceneCameraData,
         isVertical: Boolean,
         viewCamDist: Float,
-        worldH: Float
+        worldH: Float,
+        frameWorldW: Float = 0f,
+        frameWorldH: Float = 0f
     ): String? {
-        // Сначала проверяем объекты сверху вниз
-        for (st in states.asReversed()) {
+        // Сначала проверяем объекты сверху вниз по слоям
+        val topDown = states.sortedWith(compareByDescending<ObjectRuntimeState> { it.layer }.thenByDescending { it.layerOrder })
+        for (st in topDown) {
             val hw = maxOf(st.currentWidth() * 0.5f, 36f)
             val hh = maxOf(st.currentHeight() * 0.5f, 36f)
             val rotRad = -(90f - st.directionDeg) * MathUtils.degreesToRadians
@@ -446,8 +647,8 @@ internal object SceneEditorRenderer {
             }
         }
         // Затем проверяем центр камеры и строго конечные стороны её повёрнутой рамки
-        val frameW = if (isVertical) 720f else 1280f
-        val frameH = if (isVertical) 1280f else 720f
+        val frameW = if (frameWorldW > 1f) frameWorldW else if (isVertical) 720f else 1280f
+        val frameH = if (frameWorldH > 1f) frameWorldH else if (isVertical) 1280f else 720f
         val z = sceneCam.zoom.coerceIn(0.1f, 10f)
         val halfW = (frameW * 0.5f) / z
         val halfH = (frameH * 0.5f) / z

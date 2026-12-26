@@ -230,7 +230,10 @@ fun BrickPickerDialog(
     val titleFont = FontFamily(Font(R.font.russo_one, FontWeight.Normal))
     val bodyFont = FontFamily(Font(R.font.aminahs_bold, FontWeight.Normal))
     val bricks = remember(category, is3d, isGlobal) { BrickCatalog.byCategory(category, is3d, isGlobal) }
-    val showSubcategories = category == BrickCategory.THREE_D
+    val subcategories = remember(category) {
+        BrickSubcategory.entries.filter { it.category == category }
+    }
+    val showSubcategories = subcategories.isNotEmpty()
     var selectedSub by remember(category) { mutableStateOf<BrickSubcategory?>(null) }
     val filteredBricks = remember(bricks, selectedSub) {
         val sub = selectedSub
@@ -325,7 +328,7 @@ fun BrickPickerDialog(
                         onClick = { selectedSub = null },
                         modifier = Modifier.testTag("brick_sub_all")
                     )
-                    for (sub in BrickSubcategory.entries) {
+                    for (sub in subcategories) {
                         SubcategoryChip(
                             label = sub.title(isEn),
                             accent = Color(sub.colorHex),
@@ -347,7 +350,7 @@ fun BrickPickerDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 if (showSubcategories && selectedSub == null) {
-                    for (sub in BrickSubcategory.entries) {
+                    for (sub in subcategories) {
                         val group = bricks.filter { it.subcategory == sub }
                         if (group.isEmpty()) continue
                         Row(
@@ -448,6 +451,12 @@ fun BrickActionMenuDialog(
     isEn: Boolean,
     canMoveUp: Boolean,
     canMoveDown: Boolean,
+    allowFreeze: Boolean = true,
+    allowDuplicate: Boolean = true,
+    allowDelete: Boolean = true,
+    structuralHint: String? = null,
+    elseToggleLabel: String? = null,
+    onToggleElse: (() -> Unit)? = null,
     onToggleFreeze: () -> Unit,
     onEditParams: () -> Unit,
     onDuplicate: () -> Unit,
@@ -486,7 +495,16 @@ fun BrickActionMenuDialog(
                     isFrozen = block.frozen
                 )
 
-                // Основные действия: Заморозить/Разморозить, Копировать, Удалить, Изменить формулы
+                if (!structuralHint.isNullOrBlank()) {
+                    Text(
+                        text = structuralHint,
+                        color = DialogTextSecondary,
+                        fontSize = 13.sp,
+                        fontFamily = bodyFont
+                    )
+                }
+
+                // Основные действия: Формулы/параметры, Иначе (для Если), Заморозить, Копировать, Удалить
                 if (def.params.isNotEmpty()) {
                     MenuActionRow(
                         label = LanguageManager.get("scripts_edit_formula"),
@@ -498,35 +516,52 @@ fun BrickActionMenuDialog(
                     }
                 }
 
-                MenuActionRow(
-                    label = LanguageManager.get(if (block.frozen) "scripts_unfreeze" else "scripts_freeze"),
-                    accent = Color(0xFF5D6166),
-                    onClick = onToggleFreeze,
-                    modifier = Modifier.testTag("brick_menu_freeze")
-                ) {
-                    SnowflakeIcon(color = Color.White, modifier = Modifier.size(16.dp))
+                if (elseToggleLabel != null && onToggleElse != null) {
+                    MenuActionRow(
+                        label = elseToggleLabel,
+                        accent = Color(BrickCategory.CONTROL.colorHex),
+                        onClick = onToggleElse,
+                        modifier = Modifier.testTag("brick_menu_toggle_else")
+                    ) {
+                        Text("⇄", color = Color.White, fontSize = 15.sp, fontFamily = titleFont)
+                    }
                 }
 
-                MenuActionRow(
-                    label = LanguageManager.get("action_copy"),
-                    accent = Color(BrickCategory.LOOKS.colorHex),
-                    onClick = onDuplicate,
-                    modifier = Modifier.testTag("brick_menu_copy")
-                ) {
-                    Text("+", color = Color.White, fontSize = 18.sp, fontFamily = titleFont)
+                if (allowFreeze) {
+                    MenuActionRow(
+                        label = LanguageManager.get(if (block.frozen) "scripts_unfreeze" else "scripts_freeze"),
+                        accent = Color(0xFF5D6166),
+                        onClick = onToggleFreeze,
+                        modifier = Modifier.testTag("brick_menu_freeze")
+                    ) {
+                        SnowflakeIcon(color = Color.White, modifier = Modifier.size(16.dp))
+                    }
                 }
 
-                MenuActionRow(
-                    label = LanguageManager.get("action_delete"),
-                    accent = Color(0xFFB54848),
-                    danger = true,
-                    onClick = onDelete,
-                    modifier = Modifier.testTag("brick_menu_delete")
-                ) {
-                    Canvas(modifier = Modifier.size(14.dp)) {
-                        val s = 2.dp.toPx()
-                        drawLine(Color.White, Offset(2f, 2f), Offset(size.width - 2f, size.height - 2f), s, StrokeCap.Round)
-                        drawLine(Color.White, Offset(size.width - 2f, 2f), Offset(2f, size.height - 2f), s, StrokeCap.Round)
+                if (allowDuplicate) {
+                    MenuActionRow(
+                        label = LanguageManager.get("action_copy"),
+                        accent = Color(BrickCategory.LOOKS.colorHex),
+                        onClick = onDuplicate,
+                        modifier = Modifier.testTag("brick_menu_copy")
+                    ) {
+                        Text("+", color = Color.White, fontSize = 18.sp, fontFamily = titleFont)
+                    }
+                }
+
+                if (allowDelete) {
+                    MenuActionRow(
+                        label = LanguageManager.get("action_delete"),
+                        accent = Color(0xFFB54848),
+                        danger = true,
+                        onClick = onDelete,
+                        modifier = Modifier.testTag("brick_menu_delete")
+                    ) {
+                        Canvas(modifier = Modifier.size(14.dp)) {
+                            val s = 2.dp.toPx()
+                            drawLine(Color.White, Offset(2f, 2f), Offset(size.width - 2f, size.height - 2f), s, StrokeCap.Round)
+                            drawLine(Color.White, Offset(size.width - 2f, 2f), Offset(2f, size.height - 2f), s, StrokeCap.Round)
+                        }
                     }
                 }
 

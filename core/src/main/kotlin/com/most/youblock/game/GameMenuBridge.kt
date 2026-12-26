@@ -38,6 +38,9 @@ object GameMenuBridge {
     @Volatile
     var freeCamera: Boolean = false
 
+    @Volatile
+    var showHitboxes: Boolean = false
+
     /** Координаты вьюпорта libGDX в пикселях экрана (для точного позиционирования EditText/VideoView). */
     @Volatile
     var worldWidth: Float = 1280f
@@ -50,6 +53,18 @@ object GameMenuBridge {
 
     @Volatile
     var videoCommand: VideoOverlayCommand = VideoOverlayCommand()
+
+    @Volatile
+    var onPlaySound: ((filePath: String, volume: Float) -> Unit)? = null
+
+    @Volatile
+    var onStopSounds: (() -> Unit)? = null
+
+    @Volatile
+    var onSetVolume: ((volume: Float) -> Unit)? = null
+
+    @Volatile
+    var lastAudioError: String? = null
 
     fun setOrUpdateTextField(
         name: String,
@@ -83,6 +98,7 @@ object GameMenuBridge {
     fun clearOverlays() {
         textFields.clear()
         textFieldValues.clear()
+        lastAudioError = null
         val prevVer = videoCommand.version
         videoCommand = VideoOverlayCommand(playing = false, version = prevVer + 1)
     }

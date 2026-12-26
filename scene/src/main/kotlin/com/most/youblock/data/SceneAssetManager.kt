@@ -8,13 +8,17 @@ import android.webkit.MimeTypeMap
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.util.Locale
 import java.util.UUID
+import kotlin.math.abs
+import kotlin.math.round
 
 data class SceneAsset(
     val id: String,
     val name: String,
     val imagePath: String?,
-    val createdAt: Long
+    val createdAt: Long,
+    val primitive: String? = null
 )
 
 data class ObjectTransformData(
@@ -27,7 +31,36 @@ data class ObjectTransformData(
     val scaleX: Float = 1f,
     val scaleY: Float = 1f,
     val scaleZ: Float = 1f,
-    val rotation2d: Float = 0f
+    val rotation2d: Float = 0f,
+    val layer: Int = 0
+)
+
+data class ScriptBlockSaveSpec(
+    val scriptsFilePath: String,
+    val blockId: String,
+    val blockIndex: Int,
+    val blockType: String,
+    val targetName: String,
+    val current: ObjectTransformData,
+    val initial: ObjectTransformData
+)
+
+data class UiBlockSaveSpec(
+    val scriptsFilePath: String,
+    val blockId: String,
+    val blockIndex: Int,
+    val blockType: String,
+    val targetName: String,
+    val x: Float,
+    val y: Float,
+    val w: Float,
+    val h: Float,
+    val size: Float,
+    val initX: Float,
+    val initY: Float,
+    val initW: Float,
+    val initH: Float,
+    val initSize: Float
 )
 
 data class SceneCameraConfig(
@@ -109,10 +142,28 @@ object SceneAssetManager {
             false
         }
 
-    // Имя файла внутри папки объекта зависит от типа; для звука и видео сохраняем расширение
+    // Имя файла внутри папки объекта зависит от типа; для звука и видео сохраняем реальное расширение
     private fun fileNameFor(context: Context, type: String, uri: Uri): String {
-        val ext = MimeTypeMap.getSingleton()
-            .getExtensionFromMimeType(context.contentResolver.getType(uri)) ?: "bin"
+        val mimeExt = MimeTypeMap.getSingleton()
+            .getExtensionFromMimeType(context.contentResolver.getType(uri))
+            ?.lowercase()
+        val nameExt = displayName(context, uri)
+            ?.substringAfterLast('.', "")
+            ?.lowercase()
+            ?.takeIf { it.isNotBlank() && it.length <= 5 && it.all { ch -> ch.isLetterOrDigit() } }
+        val rawExt = when {
+            !mimeExt.isNullOrBlank() && mimeExt != "bin" -> mimeExt
+            !nameExt.isNullOrBlank() -> nameExt
+            type == TYPE_SOUNDS -> "mp3"
+            else -> "bin"
+        }
+        val ext = when (rawExt) {
+            "mpga" -> "mp3"
+            "oga" -> "ogg"
+            "x-wav" -> "wav"
+            "x-m4a" -> "m4a"
+            else -> rawExt
+        }
         return when (type) {
             TYPE_FONTS -> FONT_FILE
             TYPE_SOUNDS -> "sound.$ext"
@@ -134,6 +185,22 @@ object SceneAssetManager {
             put("name", name)
             put("createdAt", System.currentTimeMillis())
             put(key, value)
+        })
+    }
+
+    /** Создаёт объект-фигуру (square, circle, triangle, cylinder) без внешнего файла. */
+    fun addPrimitive(sceneDir: File, name: String, shape: String): Boolean {
+        val clean = name.trim()
+        if (clean.isEmpty() || isNameTaken(sceneDir, TYPE_OBJECTS, clean)) return false
+        val parent = typeDir(sceneDir, TYPE_OBJECTS)
+        if (!parent.exists() && !parent.mkdirs()) return false
+        val dir = uniqueDir(parent, clean)
+        if (!dir.mkdirs()) return false
+        return writeMeta(dir, JSONObject().apply {
+            put("id", UUID.randomUUID().toString())
+            put("name", clean)
+            put("createdAt", System.currentTimeMillis())
+            put("primitive", shape.trim().lowercase())
         })
     }
 
@@ -363,7 +430,8 @@ object SceneAssetManager {
                 imagePath = dir.listFiles { f -> f.isFile && f.name != ASSET_META && f.length() > 0 }
                     ?.firstOrNull()?.absolutePath
                     ?: obj.optString("spriteId", "").takeIf { it.isNotEmpty() }?.let { findSpriteImage(sceneDir, it) },
-                createdAt = obj.optLong("createdAt", dir.lastModified())
+                createdAt = obj.optLong("createdAt", dir.lastModified()),
+                primitive = obj.optString("primitive", "").takeIf { it.isNotBlank() }
             )
         }.sortedByDescending { it.createdAt }
     }
@@ -521,6 +589,538 @@ object SceneAssetManager {
         obj.put("scaleZ", t.scaleZ.coerceIn(0.05f, 20f).toDouble())
         obj.put("rotation", t.rotation2d.toDouble())
         return writeMeta(dir, obj)
+    }
+
+    private fun isPlainNumberOrBlank(raw: String?): Boolean {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty()) return true
+        return trimmed.replace(',', '.').toFloatOrNull() != null
+    }
+
+    private fun formatBlockNum(value: Float): String {
+        val rounded = round(value * 100f) / 100f
+        val raw = String.format(Locale.US, "%.2f", rounded)
+        val trimmed = if (raw.contains('.')) raw.trimEnd('0').trimEnd('.') else raw
+        return if (trimmed == "-0" || trimmed.isEmpty()) "0" else trimmed
+    }
+
+    /**
+     * Сохраняет изменённые в редакторе параметры (позиция, поворот, масштаб, слой)
+     * как настоящие блоки в `when_started` внутри `scripts.json` объекта:
+     * если подходящий блок уже есть — обновляет его, иначе создаёт новый.
+     */
+    fun saveObjectTransformAsBlocks(
+        sceneDir: File,
+        objectId: String,
+        is3d: Boolean,
+        current: ObjectTransformData,
+        initial: ObjectTransformData
+    ): Boolean {
+        val metaOk = saveObjectTransform(sceneDir, objectId, current)
+        val dir = findById(sceneDir, TYPE_OBJECTS, objectId) ?: return metaOk
+        val objMeta = readMeta(dir)
+        val objName = objMeta?.optString("name", "").orEmpty().trim()
+
+        val xyChanged = abs(current.x - initial.x) > 0.05f || abs(current.y - initial.y) > 0.05f
+        val xChanged = abs(current.x - initial.x) > 0.05f
+        val yChanged = abs(current.y - initial.y) > 0.05f
+        val zChanged = abs(current.z - initial.z) > 0.05f
+        val pos3dChanged = xyChanged || zChanged
+        val sxChanged = abs(current.scaleX - initial.scaleX) > 0.005f
+        val syChanged = abs(current.scaleY - initial.scaleY) > 0.005f
+        val szChanged = abs(current.scaleZ - initial.scaleZ) > 0.005f
+        val scaleChanged = sxChanged || syChanged || (is3d && szChanged)
+        val rot3dChanged = abs(current.rotX - initial.rotX) > 0.1f ||
+            abs(current.rotY - initial.rotY) > 0.1f ||
+            abs(current.rotZ - initial.rotZ) > 0.1f
+        val rot2dChanged = abs(current.rotation2d - initial.rotation2d) > 0.1f
+        val layerChanged = !is3d && current.layer != initial.layer
+
+        val anythingChanged = if (is3d) {
+            pos3dChanged || scaleChanged || rot3dChanged
+        } else {
+            xyChanged || scaleChanged || rot2dChanged || layerChanged
+        }
+        if (!anythingChanged) return metaOk
+
+        return try {
+            val file = File(dir, "scripts.json")
+            val root = if (file.exists()) JSONObject(file.readText()) else JSONObject()
+            val blocks = root.optJSONArray("blocks") ?: org.json.JSONArray().also { root.put("blocks", it) }
+
+            val hatTypes = setOf(
+                "when_started", "when_tapped", "when_object_tapped",
+                "when_broadcast", "when_condition", "when_collides"
+            )
+
+            // Копируем блоки в изменяемый список для удобной вставки сразу после when_started
+            val list = ArrayList<JSONObject>(blocks.length() + 6)
+            for (i in 0 until blocks.length()) {
+                blocks.optJSONObject(i)?.let { list.add(it) }
+            }
+
+            var startHatIdx = list.indexOfFirst {
+                it.optString("typeId") == "when_started" && !it.optBoolean("frozen", false)
+            }
+            if (startHatIdx < 0) {
+                list.add(JSONObject().apply {
+                    put("id", UUID.randomUUID().toString())
+                    put("typeId", "when_started")
+                    put("params", JSONObject())
+                    put("frozen", false)
+                })
+                startHatIdx = list.lastIndex
+            }
+
+            // Границы прямого участка (до следующей шапки или цикла/условия)
+            var sectionEnd = list.size
+            for (i in startHatIdx + 1 until list.size) {
+                val t = list[i].optString("typeId")
+                if (t in hatTypes) {
+                    sectionEnd = i
+                    break
+                }
+            }
+            var insertAt = startHatIdx + 1
+            for (i in startHatIdx + 1 until sectionEnd) {
+                val t = list[i].optString("typeId")
+                if (t == "repeat" || t == "forever" || t == "if_cond") {
+                    sectionEnd = i
+                    break
+                }
+                if (t in setOf("place_at", "set_x", "set_y", "set_pos_3d", "set_size", "set_scale_xyz", "set_object_size", "point_direction", "set_rotation_3d", "set_layer")) {
+                    insertAt = i + 1
+                }
+            }
+
+            fun targetsSelf(block: JSONObject): Boolean {
+                val raw = block.optJSONObject("params")?.optString("target", "").orEmpty().trim()
+                return raw.isEmpty() ||
+                    raw.equals("себя", ignoreCase = true) ||
+                    raw.equals("self", ignoreCase = true) ||
+                    raw.equals("this", ignoreCase = true) ||
+                    raw.equals("этот объект", ignoreCase = true) ||
+                    (objName.isNotEmpty() && raw.equals(objName, ignoreCase = true))
+            }
+
+            fun findLastBlock(typeId: String): JSONObject? {
+                for (i in sectionEnd - 1 downTo startHatIdx + 1) {
+                    val b = list[i]
+                    if (b.optBoolean("frozen", false)) continue
+                    if (b.optString("typeId") == typeId && targetsSelf(b)) return b
+                }
+                return null
+            }
+
+            fun putIfEditable(obj: JSONObject, key: String, value: Float) {
+                if (isPlainNumberOrBlank(obj.optString(key, ""))) {
+                    obj.put(key, formatBlockNum(value))
+                }
+            }
+
+            fun insertNewBlock(typeId: String, params: JSONObject) {
+                val b = JSONObject().apply {
+                    put("id", UUID.randomUUID().toString())
+                    put("typeId", typeId)
+                    put("params", params)
+                    put("frozen", false)
+                }
+                list.add(insertAt, b)
+                insertAt++
+                sectionEnd++
+            }
+
+            var modified = false
+
+            if (is3d) {
+                if (pos3dChanged) {
+                    val existing = findLastBlock("set_pos_3d")
+                    if (existing != null) {
+                        val p = existing.optJSONObject("params") ?: JSONObject().also { existing.put("params", it) }
+                        if (xChanged) putIfEditable(p, "x", current.x)
+                        if (yChanged) putIfEditable(p, "y", current.y)
+                        if (zChanged) putIfEditable(p, "z", current.z)
+                    } else {
+                        insertNewBlock("set_pos_3d", JSONObject().apply {
+                            put("x", formatBlockNum(current.x))
+                            put("y", formatBlockNum(current.y))
+                            put("z", formatBlockNum(current.z))
+                        })
+                    }
+                    modified = true
+                }
+                if (rot3dChanged) {
+                    val existing = findLastBlock("set_rotation_3d")
+                    if (existing != null) {
+                        val p = existing.optJSONObject("params") ?: JSONObject().also { existing.put("params", it) }
+                        putIfEditable(p, "rx", current.rotX)
+                        putIfEditable(p, "ry", current.rotY)
+                        putIfEditable(p, "rz", current.rotZ)
+                    } else {
+                        insertNewBlock("set_rotation_3d", JSONObject().apply {
+                            put("rx", formatBlockNum(current.rotX))
+                            put("ry", formatBlockNum(current.rotY))
+                            put("rz", formatBlockNum(current.rotZ))
+                        })
+                    }
+                    modified = true
+                }
+                if (scaleChanged) {
+                    val sxPct = current.scaleX.coerceIn(0.05f, 20f) * 100f
+                    val syPct = current.scaleY.coerceIn(0.05f, 20f) * 100f
+                    val szPct = current.scaleZ.coerceIn(0.05f, 20f) * 100f
+                    val uniform = abs(sxPct - syPct) < 0.5f && abs(syPct - szPct) < 0.5f
+                    val exObjSize = findLastBlock("set_object_size")
+                    val exScaleXyz = findLastBlock("set_scale_xyz")
+                    val exSize = findLastBlock("set_size")
+                    when {
+                        exObjSize != null -> {
+                            val p = exObjSize.optJSONObject("params") ?: JSONObject().also { exObjSize.put("params", it) }
+                            putIfEditable(p, "sx", sxPct)
+                            putIfEditable(p, "sy", syPct)
+                            putIfEditable(p, "sz", szPct)
+                        }
+                        exScaleXyz != null -> {
+                            val p = exScaleXyz.optJSONObject("params") ?: JSONObject().also { exScaleXyz.put("params", it) }
+                            putIfEditable(p, "sx", sxPct)
+                            putIfEditable(p, "sy", syPct)
+                            putIfEditable(p, "sz", szPct)
+                        }
+                        exSize != null && uniform -> {
+                            val p = exSize.optJSONObject("params") ?: JSONObject().also { exSize.put("params", it) }
+                            putIfEditable(p, "size", sxPct)
+                        }
+                        else -> {
+                            insertNewBlock("set_scale_xyz", JSONObject().apply {
+                                put("sx", formatBlockNum(sxPct))
+                                put("sy", formatBlockNum(syPct))
+                                put("sz", formatBlockNum(szPct))
+                            })
+                        }
+                    }
+                    modified = true
+                }
+            } else {
+                if (xyChanged) {
+                    val exPlace = findLastBlock("place_at")
+                    val exX = findLastBlock("set_x")
+                    val exY = findLastBlock("set_y")
+                    when {
+                        exPlace != null -> {
+                            val p = exPlace.optJSONObject("params") ?: JSONObject().also { exPlace.put("params", it) }
+                            putIfEditable(p, "x", current.x)
+                            putIfEditable(p, "y", current.y)
+                        }
+                        exX != null || exY != null -> {
+                            if (xChanged) {
+                                if (exX != null) {
+                                    val p = exX.optJSONObject("params") ?: JSONObject().also { exX.put("params", it) }
+                                    putIfEditable(p, "x", current.x)
+                                } else {
+                                    insertNewBlock("set_x", JSONObject().apply { put("x", formatBlockNum(current.x)) })
+                                }
+                            }
+                            if (yChanged) {
+                                if (exY != null) {
+                                    val p = exY.optJSONObject("params") ?: JSONObject().also { exY.put("params", it) }
+                                    putIfEditable(p, "y", current.y)
+                                } else {
+                                    insertNewBlock("set_y", JSONObject().apply { put("y", formatBlockNum(current.y)) })
+                                }
+                            }
+                        }
+                        else -> {
+                            insertNewBlock("place_at", JSONObject().apply {
+                                put("x", formatBlockNum(current.x))
+                                put("y", formatBlockNum(current.y))
+                            })
+                        }
+                    }
+                    modified = true
+                }
+                if (rot2dChanged) {
+                    var dirDeg = (90f - current.rotation2d) % 360f
+                    if (dirDeg > 180f) dirDeg -= 360f
+                    if (dirDeg <= -180f) dirDeg += 360f
+                    val exDir = findLastBlock("point_direction")
+                    if (exDir != null) {
+                        val p = exDir.optJSONObject("params") ?: JSONObject().also { exDir.put("params", it) }
+                        putIfEditable(p, "deg", dirDeg)
+                    } else {
+                        insertNewBlock("point_direction", JSONObject().apply {
+                            put("deg", formatBlockNum(dirDeg))
+                        })
+                    }
+                    modified = true
+                }
+                if (scaleChanged) {
+                    val sxPct = current.scaleX.coerceIn(0.05f, 20f) * 100f
+                    val syPct = current.scaleY.coerceIn(0.05f, 20f) * 100f
+                    val uniform = abs(sxPct - syPct) < 0.5f
+                    val exSize = findLastBlock("set_size")
+                    val exScaleXyz = findLastBlock("set_scale_xyz")
+                    val exObjSize = findLastBlock("set_object_size")
+                    when {
+                        exSize != null && uniform -> {
+                            val p = exSize.optJSONObject("params") ?: JSONObject().also { exSize.put("params", it) }
+                            putIfEditable(p, "size", sxPct)
+                        }
+                        exScaleXyz != null -> {
+                            val p = exScaleXyz.optJSONObject("params") ?: JSONObject().also { exScaleXyz.put("params", it) }
+                            putIfEditable(p, "sx", sxPct)
+                            putIfEditable(p, "sy", syPct)
+                            putIfEditable(p, "sz", 100f)
+                        }
+                        exObjSize != null -> {
+                            val p = exObjSize.optJSONObject("params") ?: JSONObject().also { exObjSize.put("params", it) }
+                            putIfEditable(p, "sx", sxPct)
+                            putIfEditable(p, "sy", syPct)
+                            putIfEditable(p, "sz", 100f)
+                        }
+                        uniform -> {
+                            insertNewBlock("set_size", JSONObject().apply {
+                                put("size", formatBlockNum(sxPct))
+                            })
+                        }
+                        else -> {
+                            insertNewBlock("set_scale_xyz", JSONObject().apply {
+                                put("sx", formatBlockNum(sxPct))
+                                put("sy", formatBlockNum(syPct))
+                                put("sz", "100")
+                            })
+                        }
+                    }
+                    modified = true
+                }
+                if (layerChanged) {
+                    val exLayer = findLastBlock("set_layer")
+                    if (exLayer != null) {
+                        val p = exLayer.optJSONObject("params") ?: JSONObject().also { exLayer.put("params", it) }
+                        if (isPlainNumberOrBlank(p.optString("layer", ""))) {
+                            p.put("layer", current.layer.toString())
+                        }
+                    } else {
+                        insertNewBlock("set_layer", JSONObject().apply {
+                            put("layer", current.layer.toString())
+                        })
+                    }
+                    modified = true
+                }
+            }
+
+            if (modified) {
+                val outArr = org.json.JSONArray()
+                for (b in list) outArr.put(b)
+                root.put("blocks", outArr)
+                file.writeText(root.toString(2))
+            }
+            metaOk
+        } catch (e: Exception) {
+            Log.e(TAG, "Error saving object transform as blocks", e)
+            metaOk
+        }
+    }
+
+    /**
+     * Сохраняет изменения трансформации объекта, созданного блоком (create_primitive / spawn_model),
+     * обратно в scripts.json, не перезаписывая формулы и не трогая неизменённые параметры.
+     */
+    fun saveScriptBlockTransform(spec: ScriptBlockSaveSpec): Boolean {
+        return try {
+            val file = File(spec.scriptsFilePath)
+            if (!file.exists()) return false
+            val root = JSONObject(file.readText())
+            val blocks = root.optJSONArray("blocks") ?: return false
+
+            var targetIdx = -1
+            if (spec.blockId.isNotEmpty()) {
+                for (i in 0 until blocks.length()) {
+                    val b = blocks.optJSONObject(i) ?: continue
+                    if (b.optString("id") == spec.blockId) {
+                        targetIdx = i
+                        break
+                    }
+                }
+            }
+            if (targetIdx < 0 && spec.blockIndex in 0 until blocks.length()) {
+                val candidate = blocks.optJSONObject(spec.blockIndex)
+                if (candidate != null && candidate.optString("typeId") == spec.blockType) {
+                    targetIdx = spec.blockIndex
+                }
+            }
+            if (targetIdx < 0) return false
+
+            val block = blocks.optJSONObject(targetIdx) ?: return false
+            val params = block.optJSONObject("params") ?: JSONObject().also { block.put("params", it) }
+
+            val cur = spec.current
+            val init = spec.initial
+            val xChanged = abs(cur.x - init.x) > 0.05f
+            val yChanged = abs(cur.y - init.y) > 0.05f
+            val zChanged = abs(cur.z - init.z) > 0.05f
+            val sxChanged = abs(cur.scaleX - init.scaleX) > 0.005f
+            val syChanged = abs(cur.scaleY - init.scaleY) > 0.005f
+            val szChanged = abs(cur.scaleZ - init.scaleZ) > 0.005f
+            val rxChanged = abs(cur.rotX - init.rotX) > 0.1f
+            val ryChanged = abs(cur.rotY - init.rotY) > 0.1f
+            val rzChanged = abs(cur.rotZ - init.rotZ) > 0.1f
+
+            var modified = false
+            fun putIfEditable(obj: JSONObject, key: String, value: Float) {
+                if (isPlainNumberOrBlank(obj.optString(key, ""))) {
+                    obj.put(key, formatBlockNum(value))
+                    modified = true
+                }
+            }
+
+            if (xChanged) putIfEditable(params, "x", cur.x)
+            if (yChanged) putIfEditable(params, "y", cur.y)
+            if (zChanged) putIfEditable(params, "z", cur.z)
+
+            if (sxChanged) putIfEditable(params, "sx", cur.scaleX.coerceIn(0.01f, 50f) * 100f)
+            if (syChanged) putIfEditable(params, "sy", cur.scaleY.coerceIn(0.01f, 50f) * 100f)
+            if (szChanged) putIfEditable(params, "sz", cur.scaleZ.coerceIn(0.01f, 50f) * 100f)
+
+            if (rxChanged) putIfEditable(params, "rotX", cur.rotX)
+            if (ryChanged) putIfEditable(params, "rotY", cur.rotY)
+            if (rzChanged) putIfEditable(params, "rotZ", cur.rotZ)
+
+            // Синхронизируем сопутствующие блоки set_pos_3d / set_object_size / set_rotation_3d / set_light_pos для этого же имени
+            if (spec.targetName.isNotEmpty() && (xChanged || yChanged || zChanged || sxChanged || syChanged || szChanged || rxChanged || ryChanged || rzChanged)) {
+                val isLightBlock = spec.blockType == "create_point_light" || spec.blockType == "create_dir_light"
+                for (i in 0 until blocks.length()) {
+                    val other = blocks.optJSONObject(i) ?: continue
+                    if (other.optBoolean("frozen", false)) continue
+                    val op = other.optJSONObject("params") ?: continue
+                    val oType = other.optString("typeId")
+                    if (isLightBlock && oType == "set_light_pos") {
+                        if (!op.optString("name").trim().equals(spec.targetName, ignoreCase = true)) continue
+                        if (xChanged) putIfEditable(op, "x", cur.x)
+                        if (yChanged) putIfEditable(op, "y", cur.y)
+                        if (zChanged) putIfEditable(op, "z", cur.z)
+                        continue
+                    }
+                    if (!op.optString("target").trim().equals(spec.targetName, ignoreCase = true)) continue
+                    when (oType) {
+                        "set_pos_3d" -> {
+                            if (xChanged) putIfEditable(op, "x", cur.x)
+                            if (yChanged) putIfEditable(op, "y", cur.y)
+                            if (zChanged) putIfEditable(op, "z", cur.z)
+                        }
+                        "set_object_size" -> {
+                            if (sxChanged) putIfEditable(op, "sx", cur.scaleX.coerceIn(0.01f, 50f) * 100f)
+                            if (syChanged) putIfEditable(op, "sy", cur.scaleY.coerceIn(0.01f, 50f) * 100f)
+                            if (szChanged) putIfEditable(op, "sz", cur.scaleZ.coerceIn(0.01f, 50f) * 100f)
+                        }
+                        "set_rotation_3d" -> {
+                            if (rxChanged) putIfEditable(op, "rx", cur.rotX)
+                            if (ryChanged) putIfEditable(op, "ry", cur.rotY)
+                            if (rzChanged) putIfEditable(op, "rz", cur.rotZ)
+                        }
+                    }
+                }
+            }
+
+            if (modified) {
+                file.writeText(root.toString(2))
+            }
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "Error saving script block transform", e)
+            false
+        }
+    }
+
+    /** Сохраняет позицию/размер UI-элемента (джойстик, текстовое поле, переменная, текст, видео) обратно в scripts.json. */
+    fun saveUiBlockTransform(spec: UiBlockSaveSpec): Boolean {
+        return try {
+            val file = File(spec.scriptsFilePath)
+            if (!file.exists()) return false
+            val root = JSONObject(file.readText())
+            val blocks = root.optJSONArray("blocks") ?: return false
+
+            var targetIdx = -1
+            if (spec.blockId.isNotEmpty()) {
+                for (i in 0 until blocks.length()) {
+                    val b = blocks.optJSONObject(i) ?: continue
+                    if (b.optString("id") == spec.blockId) {
+                        targetIdx = i
+                        break
+                    }
+                }
+            }
+            if (targetIdx < 0 && spec.blockIndex in 0 until blocks.length()) {
+                val candidate = blocks.optJSONObject(spec.blockIndex)
+                if (candidate != null && candidate.optString("typeId") == spec.blockType) {
+                    targetIdx = spec.blockIndex
+                }
+            }
+            if (targetIdx < 0) return false
+
+            val block = blocks.optJSONObject(targetIdx) ?: return false
+            val params = block.optJSONObject("params") ?: JSONObject().also { block.put("params", it) }
+
+            val xChanged = abs(spec.x - spec.initX) > 0.25f
+            val yChanged = abs(spec.y - spec.initY) > 0.25f
+            val wChanged = abs(spec.w - spec.initW) > 0.5f
+            val hChanged = abs(spec.h - spec.initH) > 0.5f
+            val sizeChanged = abs(spec.size - spec.initSize) > 0.25f
+            if (!xChanged && !yChanged && !wChanged && !hChanged && !sizeChanged) return true
+
+            var modified = false
+            fun putIfEditable(obj: JSONObject, key: String, value: Float) {
+                if (isPlainNumberOrBlank(obj.optString(key, ""))) {
+                    obj.put(key, formatBlockNum(value))
+                    modified = true
+                }
+            }
+
+            if (xChanged) putIfEditable(params, "x", spec.x)
+            if (yChanged) putIfEditable(params, "y", spec.y)
+
+            when (spec.blockType) {
+                "show_joystick" -> {
+                    if (sizeChanged) putIfEditable(params, "size", spec.size.coerceIn(40f, 500f))
+                }
+                "create_textfield", "set_video_pos" -> {
+                    if (wChanged) putIfEditable(params, "w", spec.w.coerceIn(40f, 1600f))
+                    if (hChanged) putIfEditable(params, "h", spec.h.coerceIn(30f, 1200f))
+                }
+                "show_var", "set_var_pos", "show_text", "set_text_pos" -> {
+                    // Синхронизируем сопутствующие блоки размера/позиции для этого же имени
+                    val nameKey = if (spec.blockType.contains("var")) "name" else "target"
+                    val sizeType = if (spec.blockType.contains("var")) "set_var_size" else "set_text_size"
+                    val posType = if (spec.blockType.contains("var")) "set_var_pos" else "set_text_pos"
+                    for (i in 0 until blocks.length()) {
+                        val other = blocks.optJSONObject(i) ?: continue
+                        if (other.optBoolean("frozen", false)) continue
+                        val oType = other.optString("typeId")
+                        val op = other.optJSONObject("params") ?: continue
+                        val match = if (nameKey == "name") {
+                            op.optString("name").trim().equals(spec.targetName, ignoreCase = true)
+                        } else {
+                            spec.targetName.isEmpty() || op.optString("target").trim().equals(spec.targetName, ignoreCase = true)
+                        }
+                        if (!match) continue
+                        if (oType == posType && i != targetIdx) {
+                            if (xChanged) putIfEditable(op, "x", spec.x)
+                            if (yChanged) putIfEditable(op, "y", spec.y)
+                        }
+                        if (oType == sizeType && sizeChanged) {
+                            putIfEditable(op, "size", spec.size.coerceIn(8f, 120f))
+                        }
+                    }
+                }
+            }
+
+            if (modified) {
+                file.writeText(root.toString(2))
+            }
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "Error saving UI block transform", e)
+            false
+        }
     }
 
     /** Читает настройки камеры из scene.json. */

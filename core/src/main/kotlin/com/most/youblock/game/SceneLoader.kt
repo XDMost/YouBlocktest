@@ -24,7 +24,8 @@ data class SceneCameraData(
 
 data class SceneScriptFile(
     val name: String,
-    val bricks: List<RuntimeBrick> = emptyList()
+    val bricks: List<RuntimeBrick> = emptyList(),
+    val scriptsFilePath: String = ""
 )
 
 data class SceneObject(
@@ -47,7 +48,9 @@ data class SceneObject(
     val modelDir: FileHandle? = null,
     val scripts: List<RuntimeBrick> = emptyList(),
     val looks: List<Pair<String, FileHandle>> = emptyList(),
-    val modelLooks: List<Pair<String, FileHandle>> = emptyList()
+    val modelLooks: List<Pair<String, FileHandle>> = emptyList(),
+    val scriptsFilePath: String = "",
+    val primitive: String = ""
 )
 
 data class LoadedScene(
@@ -216,7 +219,9 @@ object SceneLoader {
                     modelDir = resolvedModelDir,
                     scripts = loadScripts(dir),
                     looks = looks,
-                    modelLooks = modelLooks
+                    modelLooks = modelLooks,
+                    scriptsFilePath = dir.child("scripts.json").file().absolutePath,
+                    primitive = json?.getString("primitive", "") ?: ""
                 )
             }
     }
@@ -246,7 +251,13 @@ object SceneLoader {
             val name = json?.getString("name", dir.name()) ?: dir.name()
             val bricks = loadScripts(dir)
             if (bricks.isNotEmpty()) {
-                result.add(SceneScriptFile(name = name, bricks = bricks))
+                result.add(
+                    SceneScriptFile(
+                        name = name,
+                        bricks = bricks,
+                        scriptsFilePath = dir.child("scripts.json").file().absolutePath
+                    )
+                )
             }
         }
         return result
@@ -263,6 +274,7 @@ object SceneLoader {
         while (entry != null) {
             val typeId = entry.getString("typeId", "")
             if (typeId.isNotEmpty()) {
+                val brickId = entry.getString("id", "")
                 val paramsMap = HashMap<String, String>()
                 val paramsNode = entry.get("params")
                 var p = paramsNode?.child
@@ -271,7 +283,7 @@ object SceneLoader {
                     p = p.next
                 }
                 val frozen = entry.getBoolean("frozen", false)
-                result.add(RuntimeBrick(typeId = typeId, params = paramsMap, frozen = frozen))
+                result.add(RuntimeBrick(typeId = typeId, params = paramsMap, frozen = frozen, id = brickId))
             }
             entry = entry.next
         }

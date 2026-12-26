@@ -25,12 +25,17 @@ import com.badlogic.gdx.graphics.g3d.ModelInstance
 import com.badlogic.gdx.graphics.g3d.attributes.BlendingAttribute
 import com.badlogic.gdx.graphics.g3d.attributes.ColorAttribute
 import com.badlogic.gdx.graphics.g3d.attributes.FloatAttribute
+import com.badlogic.gdx.graphics.g3d.attributes.IntAttribute
 import com.badlogic.gdx.graphics.g3d.attributes.TextureAttribute
 import com.badlogic.gdx.graphics.g3d.decals.CameraGroupStrategy
 import com.badlogic.gdx.graphics.g3d.decals.Decal
 import com.badlogic.gdx.graphics.g3d.decals.DecalBatch
 import com.badlogic.gdx.graphics.g3d.environment.DirectionalLight
+import com.badlogic.gdx.graphics.g3d.environment.PointLight
 import com.badlogic.gdx.graphics.g3d.loader.G3dModelLoader
+import com.badlogic.gdx.graphics.g3d.shaders.DefaultShader
+import com.badlogic.gdx.graphics.g3d.utils.DefaultShaderProvider
+import com.badlogic.gdx.graphics.g3d.utils.DepthShaderProvider
 import com.badlogic.gdx.graphics.g3d.utils.MeshPartBuilder
 import com.badlogic.gdx.graphics.g3d.utils.ModelBuilder
 import com.badlogic.gdx.graphics.glutils.ShapeRenderer
@@ -46,9 +51,12 @@ import net.mgsx.gltf.scene3d.attributes.PBRColorAttribute
 import net.mgsx.gltf.scene3d.attributes.PBRCubemapAttribute
 import net.mgsx.gltf.scene3d.attributes.PBRTextureAttribute
 import net.mgsx.gltf.scene3d.lights.DirectionalLightEx
+import net.mgsx.gltf.scene3d.lights.PointLightEx
 import net.mgsx.gltf.scene3d.scene.Scene
 import net.mgsx.gltf.scene3d.scene.SceneAsset
 import net.mgsx.gltf.scene3d.scene.SceneManager
+import net.mgsx.gltf.scene3d.shaders.PBRShaderConfig
+import net.mgsx.gltf.scene3d.shaders.PBRShaderProvider
 import net.mgsx.gltf.scene3d.utils.IBLBuilder
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
@@ -139,6 +147,7 @@ class YouBlockGame(
     private val scriptCamPos = Vector3(0f, 0f, LANDSCAPE_H)
     private val scriptCamTarget = Vector3(0f, 0f, 0f)
     private var scriptCamFov = FOV_DEG
+    private var scriptCamRotZ = 0f
     private var cameraFollowTarget: String? = null
     private val cameraFollowOffset = Vector3(0f, 150f, 600f)
     private var cameraFollowMode = "third"
@@ -172,6 +181,43 @@ class YouBlockGame(
     private var editorTool = EditorToolMode.MOVE
     private var editorAxis = EditorAxisMode.ALL
     private var editorOrbitMode = false
+    private var editorCameraPreview = false
+    private var editorSimulating = false
+    private var editorSavedBaseEngine: ScriptEngine? = null
+    private var editorPreSimCam = SceneCameraData(isCustom = true)
+    private var editorPreSimSnapshots: List<EditorPreSimObject> = emptyList()
+    private var editorPreSimSkyTex: Texture? = null
+    private val editorPreSimBg = Color(DEFAULT_BACKGROUND)
+    private var editorUiMode = false
+    private var editorSelectedUiId: String? = null
+    private val editorUiElements = LinkedHashMap<String, EditorUiElement>()
+    private var runtimeAmbientColor = Color(1f, 1f, 1f, 1f)
+    private var runtimeAmbientIntensity = 0.58f
+    private val defaultStdDirLights = ArrayList<DirectionalLight>()
+    private val defaultPbrDirLights = ArrayList<DirectionalLightEx>()
+    private data class RuntimeLightState(
+        val name: String,
+        val isDir: Boolean,
+        var x: Float,
+        var y: Float,
+        var z: Float,
+        var rotX: Float,
+        var rotY: Float,
+        var r: Float,
+        var g: Float,
+        var b: Float,
+        var intensity: Float,
+        var range: Float,
+        var enabled: Boolean,
+        var stdPoint: PointLight? = null,
+        var stdDir: DirectionalLight? = null,
+        var pbrPoint: PointLightEx? = null,
+        var pbrDir: DirectionalLightEx? = null
+    )
+    private val runtimeLights = LinkedHashMap<String, RuntimeLightState>()
+    private var editorPreSimLights: List<RuntimeLightState> = emptyList()
+    private var editorPreSimAmbientColor = Color(1f, 1f, 1f, 1f)
+    private var editorPreSimAmbientIntensity = 0.58f
     private var edTouching0 = false
     private var edTouching1 = false
     private var edDownX = 0f
@@ -184,7 +230,49 @@ class YouBlockGame(
     private var edMoved = false
     private var edLastHudNotifyMs = 0L
 
-    private data class SpawnModelRequest(val name: String, val x: Float, val y: Float, val z: Float)
+    private class EditorPreSimObject(
+        val state: ObjectRuntimeState,
+        val x: Float,
+        val y: Float,
+        val z: Float,
+        val rotX: Float,
+        val rotY: Float,
+        val rotZ: Float,
+        val scalePercent: Float,
+        val scaleXPercent: Float,
+        val scaleYPercent: Float,
+        val scaleZPercent: Float,
+        val directionDeg: Float,
+        val customRotation: Boolean,
+        val visible: Boolean,
+        val transparencyPercent: Float,
+        val layer: Int,
+        val physicsEnabled: Boolean,
+        val isStaticBody: Boolean,
+        val speechText: String?,
+        val overlayText: String?,
+        val overlayTextVisible: Boolean,
+        val overlayTextUseCustomPos: Boolean,
+        val overlayTextX: Float,
+        val overlayTextY: Float,
+        val overlayTextSize: Float,
+        val overlayTextFont: String,
+        val modelPair: Pair<ObjectRuntimeState, ModelInstance>?,
+        val pbrPair: Pair<ObjectRuntimeState, Scene>?
+    )
+
+    private data class SpawnModelRequest(
+        val name: String,
+        val x: Float,
+        val y: Float,
+        val z: Float,
+        val rx: Float = 0f,
+        val ry: Float = 0f,
+        val rz: Float = 0f,
+        val sx: Float = 100f,
+        val sy: Float = 100f,
+        val sz: Float = 100f
+    )
     private data class CreatePrimitiveRequest(
         val shape: String,
         val name: String,
@@ -193,7 +281,10 @@ class YouBlockGame(
         val z: Float,
         val sx: Float,
         val sy: Float,
-        val sz: Float
+        val sz: Float,
+        val rx: Float = 0f,
+        val ry: Float = 0f,
+        val rz: Float = 0f
     )
     private data class ColorObjectRequest(val target: String, val color: String)
     private data class SwapModelLookRequest(
@@ -253,7 +344,7 @@ class YouBlockGame(
         val pbrScenes: MutableList<Pair<ObjectRuntimeState, Scene>>,
         val sceneAssets: MutableList<SceneAsset>,
         var pbrManager: SceneManager?,
-        val scriptEngine: ScriptEngine,
+        var scriptEngine: ScriptEngine,
         val background: Color,
         val title: String,
         val pendingSpawns: ArrayDeque<SpawnModelRequest> = ArrayDeque(),
@@ -263,7 +354,11 @@ class YouBlockGame(
         val pendingModelSwaps: ArrayDeque<SwapModelLookRequest> = ArrayDeque(),
         val texturesByName: Map<String, Texture> = emptyMap(),
         val customFonts: MutableMap<String, BitmapFont> = HashMap(),
-        val failedFonts: MutableSet<String> = HashSet()
+        val failedFonts: MutableSet<String> = HashSet(),
+        val scriptEngineFactory: ((List<ObjectRuntimeState>) -> ScriptEngine)? = null,
+        var skyTexture: Texture? = null,
+        var skySphereModel: Model? = null,
+        var skySphereInstance: ModelInstance? = null
     ) {
         fun dispose() {
             scriptEngine.dispose()
@@ -285,6 +380,9 @@ class YouBlockGame(
             for (t in textures) {
                 try { t.dispose() } catch (_: Exception) {}
             }
+            try { skySphereModel?.dispose() } catch (_: Exception) {}
+            skySphereModel = null
+            skySphereInstance = null
             for (m in loadedModels) {
                 try { m.dispose() } catch (_: Exception) {}
             }
@@ -297,11 +395,21 @@ class YouBlockGame(
         layout = GlyphLayout()
         font = createFont()
         Gdx.gl.glDisable(GL20.GL_DEPTH_TEST)
-        modelBatch = ModelBatch()
+        val shaderConfig = DefaultShader.Config().apply {
+            numDirectionalLights = 4
+            numPointLights = 8
+            numSpotLights = 2
+        }
+        modelBatch = ModelBatch(DefaultShaderProvider(shaderConfig))
+        val d1 = DirectionalLight().set(0.85f, 0.84f, 0.80f, -0.4f, -0.8f, -0.7f)
+        val d2 = DirectionalLight().set(0.35f, 0.37f, 0.42f, 0.5f, 0.4f, 0.8f)
+        defaultStdDirLights.clear()
+        defaultStdDirLights.add(d1)
+        defaultStdDirLights.add(d2)
         environment = Environment().apply {
             set(ColorAttribute(ColorAttribute.AmbientLight, 0.58f, 0.58f, 0.60f, 1f))
-            add(DirectionalLight().set(0.85f, 0.84f, 0.80f, -0.4f, -0.8f, -0.7f))
-            add(DirectionalLight().set(0.35f, 0.37f, 0.42f, 0.5f, 0.4f, 0.8f))
+            add(d1)
+            add(d2)
         }
         camera = PerspectiveCamera(FOV_DEG, LANDSCAPE_W, LANDSCAPE_H)
         decalBatch = DecalBatch(CameraGroupStrategy(camera))
@@ -328,6 +436,7 @@ class YouBlockGame(
                 GameMenuBridge.clearOverlays()
                 scriptCamActive = false
                 scriptCamFov = FOV_DEG
+                scriptCamRotZ = 0f
                 cameraFollowTarget = null
                 cameraFollowMode = "third"
                 touchRotateCamera = false
@@ -349,11 +458,32 @@ class YouBlockGame(
             val r = current
             if (r != null && !isLoading) {
                 processEditorCommands(r)
-                updateEditorInput(r)
-                applyCameraTransform()
-                syncPbrVisibility(r)
+                if (editorSimulating) {
+                    val dt = Gdx.graphics.deltaTime
+                    val joystickConsumed = updateJoysticks(r)
+                    val camRotatedByTouch = if (touchRotateCamera) updateTouchCameraRotation(r) else {
+                        touchCamPointerId = -1
+                        false
+                    }
+                    if (!joystickConsumed && !camRotatedByTouch && Gdx.input.justTouched()) {
+                        handleScriptTap(r, Gdx.input.x.toFloat(), Gdx.input.y.toFloat())
+                    }
+                    r.scriptEngine.update(dt, worldW, worldH)
+                    processPendingModelOps(r)
+                    syncPbrVisibility(r)
+                    applyRuntimeCamera(r)
+                } else {
+                    updateEditorInput(r)
+                    if (editorCameraPreview) {
+                        applyEditorPreviewCamera()
+                    } else {
+                        applyCameraTransform()
+                    }
+                    syncPbrVisibility(r)
+                }
             }
             val bg = r?.background ?: DEFAULT_BACKGROUND
+            Gdx.gl.glDepthMask(true)
             Gdx.gl.glClearColor(bg.r, bg.g, bg.b, 1f)
             Gdx.gl.glClear(GL20.GL_COLOR_BUFFER_BIT or GL20.GL_DEPTH_BUFFER_BIT)
             Gdx.gl.glEnable(GL20.GL_BLEND)
@@ -361,17 +491,33 @@ class YouBlockGame(
             if (r != null && !isLoading) {
                 viewport.apply()
                 drawWorld(r)
-                SceneEditorRenderer.renderOverlay(
-                    shapes = shapes,
-                    editorViewCam = camera,
-                    states = r.allStates,
-                    sceneCam = editorCam,
-                    is3d = editorIs3d,
-                    isVertical = r.scene.isVertical,
-                    selectedId = editorSelectedId,
-                    tool = editorTool,
-                    axis = editorAxis
-                )
+                if (GameMenuBridge.showHitboxes) {
+                    SceneEditorRenderer.renderHitboxes(shapes, camera, r.allStates, editorIs3d)
+                }
+                if (!editorSimulating) {
+                    if (!editorUiMode) {
+                        SceneEditorRenderer.renderOverlay(
+                            shapes = shapes,
+                            editorViewCam = camera,
+                            states = r.allStates,
+                            sceneCam = editorCam,
+                            is3d = editorIs3d,
+                            isVertical = r.scene.isVertical,
+                            selectedId = editorSelectedId,
+                            tool = editorTool,
+                            axis = editorAxis,
+                            hideCamera = editorCameraPreview,
+                            frameWorldW = worldW,
+                            frameWorldH = worldH
+                        )
+                    } else {
+                        uiViewport.apply()
+                        renderEditorUiOverlay()
+                    }
+                } else {
+                    uiViewport.apply()
+                    drawUi(r.title)
+                }
             }
             if (!readyNotified && (!waitForLoadBeforeReady || !isLoading)) {
                 readyNotified = true
@@ -413,117 +559,12 @@ class YouBlockGame(
             processPendingModelOps(r)
             syncPbrVisibility(r)
             if (!freeCamera) {
-                val followName = cameraFollowTarget
-                val followObj = if (followName != null) {
-                    r.allStates.firstOrNull { it.name.equals(followName, ignoreCase = true) }
-                } else {
-                    null
-                }
-                if (followObj != null) {
-                    camera.fieldOfView = scriptCamFov
-                    val yawDeg = if (followObj.customRotation) followObj.rotY else (90f - followObj.directionDeg)
-                    val objYawRad = yawDeg * MathUtils.degreesToRadians
-                    val fwdX = MathUtils.sin(objYawRad)
-                    val fwdZ = MathUtils.cos(objYawRad)
-                    val rightX = MathUtils.cos(objYawRad)
-                    val rightZ = -MathUtils.sin(objYawRad)
-                    val ox = cameraFollowOffset.x
-                    val oy = cameraFollowOffset.y
-                    val oz = cameraFollowOffset.z
-                    when (cameraFollowMode) {
-                        "first" -> {
-                            val eyeY = if (abs(oy) > 0.01f) oy else 60f
-                            camera.position.set(
-                                followObj.x + rightX * ox,
-                                followObj.y + eyeY,
-                                followObj.z + rightZ * ox
-                            )
-                            if (touchCamAnglesActive) {
-                                applyTouchLookDirection()
-                            } else {
-                                camera.direction.set(fwdX, 0f, fwdZ).nor()
-                                camera.up.set(0f, 1f, 0f)
-                            }
-                        }
-                        "second" -> {
-                            val dist = cameraFollowOffset.len().coerceAtLeast(120f)
-                            if (touchCamAnglesActive) {
-                                val yawRad = touchCamYaw * MathUtils.degreesToRadians
-                                val pitchRad = touchCamPitch * MathUtils.degreesToRadians
-                                val sinP = MathUtils.sin(pitchRad)
-                                val cosP = MathUtils.cos(pitchRad)
-                                val sinY = MathUtils.sin(yawRad)
-                                val cosY = MathUtils.cos(yawRad)
-                                camera.position.set(
-                                    followObj.x + dist * cosP * sinY,
-                                    followObj.y + dist * sinP,
-                                    followObj.z + dist * cosP * cosY
-                                )
-                                camera.up.set(-sinP * sinY, cosP, -sinP * cosY).nor()
-                                camera.lookAt(followObj.x, followObj.y, followObj.z)
-                            } else {
-                                val frontDist = abs(oz).coerceAtLeast(120f)
-                                camera.position.set(
-                                    followObj.x + fwdX * frontDist + rightX * ox,
-                                    followObj.y + oy,
-                                    followObj.z + fwdZ * frontDist + rightZ * ox
-                                )
-                                camera.up.set(0f, 1f, 0f)
-                                camera.lookAt(followObj.x, followObj.y, followObj.z)
-                            }
-                        }
-                        else -> {
-                            if (touchCamAnglesActive) {
-                                val dist = cameraFollowOffset.len().coerceAtLeast(10f)
-                                val yawRad = touchCamYaw * MathUtils.degreesToRadians
-                                val pitchRad = touchCamPitch * MathUtils.degreesToRadians
-                                val sinP = MathUtils.sin(pitchRad)
-                                val cosP = MathUtils.cos(pitchRad)
-                                val sinY = MathUtils.sin(yawRad)
-                                val cosY = MathUtils.cos(yawRad)
-                                camera.position.set(
-                                    followObj.x + dist * cosP * sinY,
-                                    followObj.y + dist * sinP,
-                                    followObj.z + dist * cosP * cosY
-                                )
-                                camera.up.set(-sinP * sinY, cosP, -sinP * cosY).nor()
-                                camera.lookAt(followObj.x, followObj.y, followObj.z)
-                            } else {
-                                val backDist = abs(oz)
-                                camera.position.set(
-                                    followObj.x - fwdX * backDist + rightX * ox,
-                                    followObj.y + oy,
-                                    followObj.z - fwdZ * backDist + rightZ * ox
-                                )
-                                camera.up.set(0f, 1f, 0f)
-                                if (ox * ox + oy * oy + oz * oz > 0.01f) {
-                                    camera.lookAt(followObj.x, followObj.y, followObj.z)
-                                } else {
-                                    camera.direction.set(fwdX, 0f, fwdZ).nor()
-                                }
-                            }
-                        }
-                    }
-                    camera.update()
-                } else if (scriptCamActive) {
-                    camera.fieldOfView = scriptCamFov
-                    camera.position.set(scriptCamPos)
-                    if (touchCamAnglesActive) {
-                        applyTouchLookDirection()
-                    } else {
-                        camera.up.set(0f, 1f, 0f)
-                        camera.lookAt(scriptCamTarget)
-                    }
-                    camera.update()
-                } else if (touchCamAnglesActive) {
-                    camera.fieldOfView = scriptCamFov
-                    applyTouchLookDirection()
-                    camera.update()
-                }
+                applyRuntimeCamera(r)
             }
         }
 
         val bg = r?.background ?: DEFAULT_BACKGROUND
+        Gdx.gl.glDepthMask(true)
         Gdx.gl.glClearColor(bg.r, bg.g, bg.b, 1f)
         Gdx.gl.glClear(GL20.GL_COLOR_BUFFER_BIT or GL20.GL_DEPTH_BUFFER_BIT)
         Gdx.gl.glEnable(GL20.GL_BLEND)
@@ -532,6 +573,10 @@ class YouBlockGame(
         if (r != null) {
             viewport.apply()
             drawWorld(r)
+            if (GameMenuBridge.showHitboxes) {
+                val is3dScene = r.scene.mode.equals("3d", ignoreCase = true) || r.models.isNotEmpty() || r.pbrScenes.isNotEmpty()
+                SceneEditorRenderer.renderHitboxes(shapes, camera, r.allStates, is3dScene)
+            }
             if (showCoords) {
                 Gdx.gl.glDisable(GL20.GL_DEPTH_TEST)
                 Gdx.gl.glDepthMask(false)
@@ -560,7 +605,12 @@ class YouBlockGame(
     private fun ensurePbrManager(): SceneManager {
         pbrManager?.let { return it }
 
-        val manager = SceneManager()
+        val pbrConfig = PBRShaderConfig().apply {
+            numDirectionalLights = 4
+            numPointLights = 8
+            numSpotLights = 2
+        }
+        val manager = SceneManager(PBRShaderProvider(pbrConfig), DepthShaderProvider())
         manager.setCamera(camera)
 
         val keyLight = DirectionalLightEx().apply {
@@ -573,6 +623,9 @@ class YouBlockGame(
             color.set(0.85f, 0.9f, 1f, 1f)
             intensity = 1.1f
         }
+        defaultPbrDirLights.clear()
+        defaultPbrDirLights.add(keyLight)
+        defaultPbrDirLights.add(fillLight)
         manager.environment.add(keyLight)
         manager.environment.add(fillLight)
 
@@ -687,6 +740,17 @@ class YouBlockGame(
                         errs++
                         if (firstErr == null) firstErr = "${obj.name}: ошибка картинки"
                     }
+                } else if (img == null && obj.modelFile == null && obj.primitive.isNotEmpty()) {
+                    if (targetScene.mode.equals("3d", ignoreCase = true)) {
+                        obj.modelTexture?.let { ensurePixmap(it) }
+                        staged3d.add(Staged3d(obj, parsed = null, loadOnGl = true, error = null))
+                    } else {
+                        val pKey = "__prim__:${obj.primitive.lowercase()}"
+                        if (!pixmaps.containsKey(pKey)) {
+                            pixmaps[pKey] = createPrimitivePixmap(obj.primitive)
+                        }
+                        staged2d.add(Staged2d(obj, pKey))
+                    }
                 }
 
                 // 3D объект
@@ -782,8 +846,7 @@ class YouBlockGame(
         val gpuCache = HashMap<String, Pair<Texture, Boolean>>()
         val allTextures = ArrayList<Texture>()
 
-        fun getOrUploadTexture(file: FileHandle, for3d: Boolean): Pair<Texture, Boolean>? {
-            val key = file.file().absolutePath
+        fun getOrUploadByKey(key: String, for3d: Boolean): Pair<Texture, Boolean>? {
             gpuCache[key]?.let { return it }
             val prepared = staged.pixmaps[key] ?: return null
             return try {
@@ -793,16 +856,20 @@ class YouBlockGame(
                 gpuCache[key] = pair
                 pair
             } catch (e: Exception) {
-                Gdx.app?.error("YouBlock", "Texture upload failed: ${file.name()}", e)
+                Gdx.app?.error("YouBlock", "Texture upload failed: $key", e)
                 null
             }
         }
 
+        fun getOrUploadTexture(file: FileHandle, for3d: Boolean): Pair<Texture, Boolean>? =
+            getOrUploadByKey(file.file().absolutePath, for3d)
+
         val allStates = ArrayList<ObjectRuntimeState>()
         val decals = ArrayList<Pair<Float, Pair<ObjectRuntimeState, Decal>>>()
-        for (item in staged.decals) {
-            val img = item.obj.image ?: continue
-            val pair = getOrUploadTexture(img, for3d = false) ?: continue
+        for ((idx, item) in staged.decals.withIndex()) {
+            val pair = item.obj.image?.let { getOrUploadTexture(it, for3d = false) }
+                ?: getOrUploadByKey(item.pixmapKey, for3d = false)
+                ?: continue
             val tex = pair.first
             val k = BASE_OBJECT_SIZE / maxOf(tex.width, tex.height)
             val w = tex.width * k * item.obj.scale
@@ -813,7 +880,8 @@ class YouBlockGame(
                 sceneObject = item.obj,
                 baseWidth = w,
                 baseHeight = h,
-                decal = decal
+                decal = decal,
+                layerOrder = idx
             )
             state.applyTransform()
             allStates.add(state)
@@ -830,7 +898,7 @@ class YouBlockGame(
         val dim = Vector3()
         val center = Vector3()
 
-        fun fitTransform(inst: ModelInstance, obj: SceneObject): Pair<Float, Vector3> {
+        fun fitTransform(inst: ModelInstance, obj: SceneObject): Triple<Float, Vector3, Vector3> {
             inst.calculateBoundingBox(bb)
             if (bb.isValid) {
                 bb.getDimensions(dim)
@@ -838,14 +906,20 @@ class YouBlockGame(
                 val maxDim = maxOf(dim.x, maxOf(dim.y, dim.z)).coerceAtLeast(0.0001f)
                 val k = MODEL_SIZE / maxDim * obj.scale
                 val fitCenter = Vector3(center)
+                val fitSize = Vector3(
+                    (dim.x * k).coerceAtLeast(1f),
+                    (dim.y * k).coerceAtLeast(1f),
+                    (dim.z * k).coerceAtLeast(1f)
+                )
                 inst.transform.idt()
                     .translate(obj.x, obj.y, obj.z)
                     .scale(k, k, k)
                     .translate(-fitCenter.x, -fitCenter.y, -fitCenter.z)
-                return k to fitCenter
+                return Triple(k, fitCenter, fitSize)
             } else {
                 inst.transform.idt().translate(obj.x, obj.y, obj.z).scale(obj.scale, obj.scale, obj.scale)
-                return obj.scale to Vector3()
+                val fallbackSize = MODEL_SIZE * obj.scale
+                return Triple(obj.scale, Vector3(), Vector3(fallbackSize, fallbackSize, fallbackSize))
             }
         }
 
@@ -854,6 +928,28 @@ class YouBlockGame(
             val parsed = item.parsed
             val modelFile = obj.modelFile
             when {
+                item.loadOnGl && modelFile == null && obj.primitive.isNotEmpty() -> {
+                    val texPair = obj.modelTexture?.let { getOrUploadTexture(it, for3d = true) }
+                    val model = buildPrimitiveModel(obj.primitive, texPair?.first, texPair?.second == true)
+                    if (model != null) {
+                        loadedModels.add(model)
+                        val inst = ModelInstance(model)
+                        val fitScale = 100f * obj.scale
+                        val state = ObjectRuntimeState(
+                            sceneObject = obj,
+                            baseWidth = fitScale,
+                            baseHeight = fitScale,
+                            baseDepth = fitScale,
+                            modelInstance = inst,
+                            modelFitScale = fitScale
+                        )
+                        state.applyTransform()
+                        allStates.add(state)
+                        models.add(state to inst)
+                    } else {
+                        addErrorCube(obj, loadedModels, models, allStates)
+                    }
+                }
                 item.loadOnGl && modelFile != null -> {
                     val lower = modelFile.name().lowercase()
                     try {
@@ -873,14 +969,13 @@ class YouBlockGame(
                                         m.set(PBRTextureAttribute.createBaseColorTexture(tex))
                                         m.set(PBRColorAttribute.createBaseColorFactor(Color.WHITE))
                                         if (hasAlpha) {
-                                            m.set(BlendingAttribute(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA))
-                                            m.set(FloatAttribute.createAlphaTest(0.05f))
+                                            m.set(FloatAttribute.createAlphaTest(0.45f))
                                         }
                                     }
                                 }
                             }
 
-                            val (fitK, fitCenter) = fitTransform(pbrScene.modelInstance, obj)
+                            val (fitK, fitCenter, fitSize) = fitTransform(pbrScene.modelInstance, obj)
 
                             // Автоматически запускаем первую встроенную анимацию, если она есть
                             val firstAnim = asset.scene.model.animations.firstOrNull()
@@ -892,12 +987,14 @@ class YouBlockGame(
                             mgr.addScene(pbrScene)
                             val state = ObjectRuntimeState(
                                 sceneObject = obj,
-                                baseWidth = MODEL_SIZE * obj.scale,
-                                baseHeight = MODEL_SIZE * obj.scale,
+                                baseWidth = fitSize.x,
+                                baseHeight = fitSize.y,
+                                baseDepth = fitSize.z,
                                 pbrScene = pbrScene,
                                 pbrInManager = true,
                                 modelFitScale = fitK,
-                                modelCenter = fitCenter
+                                modelCenter = fitCenter,
+                                meshCollider = StaticMeshCollider.fromModelInstance(pbrScene.modelInstance)
                             )
                             state.applyTransform()
                             allStates.add(state)
@@ -918,22 +1015,23 @@ class YouBlockGame(
                                         m.set(TextureAttribute.createDiffuse(tex))
                                         m.set(ColorAttribute.createDiffuse(Color.WHITE))
                                         if (hasAlpha) {
-                                            m.set(BlendingAttribute(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA))
-                                            m.set(FloatAttribute.createAlphaTest(0.05f))
+                                            m.set(FloatAttribute.createAlphaTest(0.45f))
                                         }
                                     }
                                 }
                             }
 
                             val inst = ModelInstance(model)
-                            val (fitK, fitCenter) = fitTransform(inst, obj)
+                            val (fitK, fitCenter, fitSize) = fitTransform(inst, obj)
                             val state = ObjectRuntimeState(
                                 sceneObject = obj,
-                                baseWidth = MODEL_SIZE * obj.scale,
-                                baseHeight = MODEL_SIZE * obj.scale,
+                                baseWidth = fitSize.x,
+                                baseHeight = fitSize.y,
+                                baseDepth = fitSize.z,
                                 modelInstance = inst,
                                 modelFitScale = fitK,
-                                modelCenter = fitCenter
+                                modelCenter = fitCenter,
+                                meshCollider = StaticMeshCollider.fromModelInstance(inst)
                             )
                             state.applyTransform()
                             allStates.add(state)
@@ -968,11 +1066,13 @@ class YouBlockGame(
                             .translate(-cx, -cy, -cz)
                         val state = ObjectRuntimeState(
                             sceneObject = obj,
-                            baseWidth = MODEL_SIZE * obj.scale,
-                            baseHeight = MODEL_SIZE * obj.scale,
+                            baseWidth = (dimX * k).coerceAtLeast(1f),
+                            baseHeight = (dimY * k).coerceAtLeast(1f),
+                            baseDepth = (dimZ * k).coerceAtLeast(1f),
                             modelInstance = inst,
                             modelFitScale = k,
-                            modelCenter = fitCenter
+                            modelCenter = fitCenter,
+                            meshCollider = StaticMeshCollider.fromParsedObj(parsed)
                         )
                         state.applyTransform()
                         allStates.add(state)
@@ -1028,18 +1128,53 @@ class YouBlockGame(
         val pendingModelSwaps = ArrayDeque<SwapModelLookRequest>()
         val is3dScene = scene.mode.equals("3d", ignoreCase = true) || models.isNotEmpty() || pbrScenes.isNotEmpty()
 
-        val scriptEngine = ScriptEngine(
-            objects = allStates,
+        var activeRenderRef: SceneRender? = null
+        val scriptEngineFactory: (List<ObjectRuntimeState>) -> ScriptEngine = { engineObjects ->
+            ScriptEngine(
+            objects = engineObjects,
             lookTextures = lookTextures,
             soundFiles = scene.soundsByName,
             baseObjectSize = BASE_OBJECT_SIZE,
             onSwitchScene = { targetName -> switchSceneByName(targetName) },
             objectLooks = objectLooksMap,
-            onSpawnModel = { modelName, mx, my, mz ->
-                pendingSpawns.addLast(SpawnModelRequest(modelName, mx, my, mz))
+            onSpawnModel = { modelName, mx, my, mz, rx, ry, rz, sx, sy, sz ->
+                val render = activeRenderRef
+                if (render != null) {
+                    val template = render.scene.modelsByName.entries
+                        .firstOrNull { it.key.equals(modelName, ignoreCase = true) }?.value
+                        ?: render.scene.objects.firstOrNull { it.modelFile != null && it.name.equals(modelName, ignoreCase = true) }
+                    val modelFile = template?.modelFile
+                    if (template != null && modelFile != null) {
+                        val spawnedObj = template.copy(
+                            name = modelName,
+                            x = mx,
+                            y = my,
+                            z = mz,
+                            rotX = rx,
+                            rotY = ry,
+                            rotZ = rz,
+                            scaleX = sx / 100f,
+                            scaleY = sy / 100f,
+                            scaleZ = sz / 100f
+                        )
+                        spawnModelRuntime(render, spawnedObj, modelFile)?.let { st ->
+                            render.scriptEngine.onObjectSpawned(st)
+                        }
+                    }
+                } else {
+                    pendingSpawns.addLast(SpawnModelRequest(modelName, mx, my, mz, rx, ry, rz, sx, sy, sz))
+                }
             },
-            onCreatePrimitive = { shape, primName, px, py, pz, sx, sy, sz ->
-                pendingPrimitives.addLast(CreatePrimitiveRequest(shape, primName, px, py, pz, sx, sy, sz))
+            onCreatePrimitive = { shape, primName, px, py, pz, sx, sy, sz, rx, ry, rz ->
+                val req = CreatePrimitiveRequest(shape, primName, px, py, pz, sx, sy, sz, rx, ry, rz)
+                val render = activeRenderRef
+                if (render != null) {
+                    spawnPrimitiveRuntime(render, req)?.let { st ->
+                        render.scriptEngine.onObjectSpawned(st)
+                    }
+                } else {
+                    pendingPrimitives.addLast(req)
+                }
             },
             onSetObjectColor = { targetName, colorName ->
                 pendingColors.addLast(ColorObjectRequest(targetName, colorName))
@@ -1072,6 +1207,7 @@ class YouBlockGame(
                     scriptCamActive = true
                 }
                 touchCamAnglesActive = false
+                scriptCamRotZ = 0f
                 scriptCamTarget.set(tx, ty, tz)
             },
             onSetCameraFov = { fov ->
@@ -1087,14 +1223,39 @@ class YouBlockGame(
                 cameraFollowMode = viewMode
                 cameraFollowOffset.set(ox, oy, oz)
                 scriptCamActive = true
-                if (touchCamAnglesActive) {
-                    val d = cameraFollowOffset.len().coerceAtLeast(1f)
-                    touchCamPitch = MathUtils.asin((oy / d).coerceIn(-1f, 1f)) * MathUtils.radiansToDegrees
-                    touchCamYaw = if (viewMode == "second") {
-                        MathUtils.atan2(ox, oz) * MathUtils.radiansToDegrees
-                    } else {
-                        MathUtils.atan2(-ox, -oz) * MathUtils.radiansToDegrees
+                if (touchRotateCamera) {
+                    val followObj = activeRenderRef?.allStates?.firstOrNull {
+                        it.name.equals(targetName, ignoreCase = true)
                     }
+                    val yawDeg = if (followObj != null) {
+                        if (followObj.customRotation) followObj.rotY else (90f - followObj.directionDeg)
+                    } else 0f
+                    if (viewMode == "first") {
+                        touchCamYaw = yawDeg + 180f
+                        touchCamPitch = 0f
+                    } else {
+                        val objYawRad = yawDeg * MathUtils.degreesToRadians
+                        val fwdX = MathUtils.sin(objYawRad)
+                        val fwdZ = MathUtils.cos(objYawRad)
+                        val rightX = MathUtils.cos(objYawRad)
+                        val rightZ = -MathUtils.sin(objYawRad)
+                        val relX = if (viewMode == "second") {
+                            fwdX * abs(oz) + rightX * ox
+                        } else {
+                            -fwdX * abs(oz) + rightX * ox
+                        }
+                        val relZ = if (viewMode == "second") {
+                            fwdZ * abs(oz) + rightZ * ox
+                        } else {
+                            -fwdZ * abs(oz) + rightZ * ox
+                        }
+                        val d = kotlin.math.sqrt(relX * relX + oy * oy + relZ * relZ).coerceAtLeast(1f)
+                        touchCamPitch = MathUtils.asin((oy / d).coerceIn(-1f, 1f)) * MathUtils.radiansToDegrees
+                        touchCamYaw = MathUtils.atan2(relX, relZ) * MathUtils.radiansToDegrees
+                    }
+                    touchCamAnglesActive = true
+                } else {
+                    touchCamAnglesActive = false
                 }
             },
             onCameraUnfollow = {
@@ -1103,6 +1264,8 @@ class YouBlockGame(
                     scriptCamTarget.set(camera.position).add(camera.direction.x * 100f, camera.direction.y * 100f, camera.direction.z * 100f)
                     cameraFollowTarget = null
                     cameraFollowMode = "third"
+                    touchCamAnglesActive = false
+                    scriptCamRotZ = 0f
                     scriptCamActive = true
                 }
             },
@@ -1113,6 +1276,7 @@ class YouBlockGame(
                 touchRotateCamera = false
                 touchCamAnglesActive = false
                 touchCamPointerId = -1
+                scriptCamRotZ = 0f
                 scriptCamFov = FOV_DEG
                 camera.fieldOfView = FOV_DEG
                 resetCamera()
@@ -1183,8 +1347,53 @@ class YouBlockGame(
             cameraForwardXZ = {
                 camera.direction.x to camera.direction.z
             },
+            onSetSky = { mode, color, image ->
+                activeRenderRef?.let { applySkySetting(it, mode, color, image) }
+            },
+            onCreatePointLight = { name, x, y, z, color, intensity, range ->
+                val c = resolveScriptColor(color) ?: Color.WHITE
+                upsertRuntimeLight(name, isDir = false, x = x, y = y, z = z, rotX = 0f, rotY = 0f, r = c.r, g = c.g, b = c.b, intensity = intensity, range = range, enabled = true)
+            },
+            onCreateDirLight = { name, x, y, z, rotX, rotY, color, intensity ->
+                val c = resolveScriptColor(color) ?: Color.WHITE
+                upsertRuntimeLight(name, isDir = true, x = x, y = y, z = z, rotX = rotX, rotY = rotY, r = c.r, g = c.g, b = c.b, intensity = intensity, range = 600f, enabled = true)
+            },
+            onSetAmbientLight = { color, intensity ->
+                val c = resolveScriptColor(color) ?: Color.WHITE
+                runtimeAmbientColor.set(c)
+                runtimeAmbientIntensity = intensity.coerceIn(0f, 5f)
+                applyAmbientToEnvironment()
+            },
+            onSetLightPos = { name, x, y, z ->
+                runtimeLights[name.lowercase()]?.let { l ->
+                    l.x = x; l.y = y; l.z = z
+                    syncSingleLight(l)
+                }
+            },
+            onSetLightColor = { name, color ->
+                val c = resolveScriptColor(color) ?: return@ScriptEngine
+                runtimeLights[name.lowercase()]?.let { l ->
+                    l.r = c.r; l.g = c.g; l.b = c.b
+                    syncSingleLight(l)
+                }
+            },
+            onSetLightIntensity = { name, intensity, range ->
+                runtimeLights[name.lowercase()]?.let { l ->
+                    l.intensity = intensity.coerceIn(0f, 50f)
+                    l.range = range.coerceIn(10f, 10000f)
+                    syncSingleLight(l)
+                }
+            },
+            onToggleLight = { name, enabled ->
+                runtimeLights[name.lowercase()]?.let { l ->
+                    l.enabled = enabled
+                    syncSingleLight(l)
+                }
+            },
             sceneScripts = scene.sceneScripts
-        )
+            )
+        }
+        val scriptEngine = scriptEngineFactory(allStates)
 
         staged.disposePixmaps()
 
@@ -1199,7 +1408,7 @@ class YouBlockGame(
             "загрузка: ${staged.loadMs} мс (+GPU ${uploadMs} мс)  ошибки: $failedCount"
         )
 
-        return SceneRender(
+        val render = SceneRender(
             scene,
             allTextures,
             allStates,
@@ -1217,8 +1426,11 @@ class YouBlockGame(
             pendingPrimitives,
             pendingColors,
             pendingModelSwaps,
-            texturesByName
+            texturesByName,
+            scriptEngineFactory = scriptEngineFactory
         )
+        activeRenderRef = render
+        return render
     }
 
     private fun createGpuTexture(pixmap: Pixmap, for3d: Boolean): Texture {
@@ -1294,12 +1506,15 @@ class YouBlockGame(
         val dist = worldH
         val customCam = scriptCamActive || cameraFollowTarget != null
         camera.fieldOfView = if (customCam) scriptCamFov else FOV_DEG
-        // Узкий диапазон near/far даёт точную глубину: меньше мерцания и «артефактов» на дальних объектах
-        camera.near = dist * 0.05f
-        camera.far = dist * 4f
+        camera.near = 2f
+        camera.far = maxOf(dist * 15f, 9000f).coerceAtMost(12000f)
         if (editorMode) {
-            camera.fieldOfView = FOV_DEG
-            applyCameraTransform()
+            if (editorCameraPreview) {
+                applyEditorPreviewCamera()
+            } else {
+                camera.fieldOfView = FOV_DEG
+                applyCameraTransform()
+            }
         } else if (!freeCamera && !customCam) {
             camDist = dist
             resetCamera()
@@ -1313,6 +1528,11 @@ class YouBlockGame(
     // ---------- Свободная камера ----------
 
     private fun initEditorSession(r: SceneRender) {
+        clearRuntimeLights()
+        SceneEditorBridge.scriptBlockRefs.clear()
+        populateEditorScriptObjects(r)
+        populateEditorUiElements(r)
+
         editorIs3d = r.scene.mode.equals("3d", ignoreCase = true) ||
             r.models.isNotEmpty() ||
             r.pbrScenes.isNotEmpty()
@@ -1321,10 +1541,15 @@ class YouBlockGame(
         } else {
             SceneCameraData(x = 0f, y = 0f, z = worldH, rotX = 0f, rotY = 0f, rotZ = 0f, fov = FOV_DEG, zoom = 1f, isCustom = true)
         }
+        applyEditorScriptTransforms(r)
         editorSelectedId = null
         editorTool = EditorToolMode.MOVE
         editorAxis = EditorAxisMode.ALL
         editorOrbitMode = false
+        editorCameraPreview = false
+        editorSimulating = false
+        editorUiMode = false
+        editorSelectedUiId = null
         resetEditorViewCamera()
 
         SceneEditorBridge.is3d = editorIs3d
@@ -1335,12 +1560,610 @@ class YouBlockGame(
         SceneEditorBridge.tool = editorTool
         SceneEditorBridge.axis = editorAxis
         SceneEditorBridge.orbitMode = editorOrbitMode
-        SceneEditorBridge.objectItems = r.allStates.map { it.sceneObject.id to it.name }
+        SceneEditorBridge.cameraPreview = editorCameraPreview
+        SceneEditorBridge.simulating = editorSimulating
+        SceneEditorBridge.uiEditMode = false
+        SceneEditorBridge.selectedUiId = null
+        SceneEditorBridge.uiElements = editorUiElements.values.toList()
+        SceneEditorBridge.uiSnapshots.clear()
+        for ((k, v) in editorUiElements) {
+            SceneEditorBridge.uiSnapshots[k] = v
+        }
+        SceneEditorBridge.objectItems = r.allStates.map { st ->
+            val label = if (st.isLightMarker) "💡 ${st.name}" else st.name
+            st.sceneObject.id to label
+        }
         SceneEditorBridge.transformSnapshots.clear()
+        SceneEditorBridge.initialObjectSnapshots.clear()
         for (st in r.allStates) {
-            SceneEditorBridge.transformSnapshots[st.sceneObject.id] = stateToSnapshot(st)
+            val snap = stateToSnapshot(st)
+            SceneEditorBridge.transformSnapshots[st.sceneObject.id] = snap
+            if (!st.sceneObject.id.startsWith("__block__:")) {
+                SceneEditorBridge.initialObjectSnapshots[st.sceneObject.id] = snap
+            }
         }
         SceneEditorBridge.notifyHud()
+    }
+
+    /** Применяет стартовые блоки (when_started) всех объектов и скриптов сцены прямо в редакторе (2D и 3D). */
+    private fun applyEditorScriptTransforms(r: SceneRender) {
+        fun plainNum(raw: String?): Float? = raw?.trim()?.replace(',', '.')?.toFloatOrNull()
+        val hatTypes = setOf(
+            "when_started", "when_tapped", "when_object_tapped",
+            "when_broadcast", "when_condition", "when_collides"
+        )
+
+        fun resolveTargets(owner: ObjectRuntimeState?, rawTarget: String): List<ObjectRuntimeState> {
+            val t = rawTarget.trim()
+            if (t.isEmpty() ||
+                t.equals("себя", ignoreCase = true) ||
+                t.equals("self", ignoreCase = true) ||
+                t.equals("this", ignoreCase = true) ||
+                t.equals("этот объект", ignoreCase = true)
+            ) {
+                return if (owner != null) listOf(owner) else emptyList()
+            }
+            return r.allStates.filter { it.name.equals(t, ignoreCase = true) }
+        }
+
+        fun runStartStack(owner: ObjectRuntimeState?, bricks: List<RuntimeBrick>) {
+            var inStart = false
+            var depth = 0
+            for (brick in bricks) {
+                if (brick.typeId in hatTypes) {
+                    inStart = brick.typeId == "when_started" && !brick.frozen
+                    depth = 0
+                    continue
+                }
+                if (!inStart || brick.frozen) continue
+                when (brick.typeId) {
+                    "repeat", "forever", "if_cond" -> {
+                        depth++
+                        continue
+                    }
+                    "end_loop", "end_if" -> {
+                        if (depth > 0) depth--
+                        continue
+                    }
+                }
+                if (depth > 0) continue
+
+                val targets = resolveTargets(owner, brick.str("target"))
+                when (brick.typeId) {
+                    "place_at" -> {
+                        val x = plainNum(brick.params["x"])
+                        val y = plainNum(brick.params["y"])
+                        for (t in targets) {
+                            if (x != null) t.x = x
+                            if (y != null) t.y = y
+                        }
+                    }
+                    "set_x" -> plainNum(brick.params["x"])?.let { v -> targets.forEach { it.x = v } }
+                    "set_y" -> plainNum(brick.params["y"])?.let { v -> targets.forEach { it.y = v } }
+                    "change_x" -> plainNum(brick.params["dx"])?.let { v -> targets.forEach { it.x += v } }
+                    "change_y" -> plainNum(brick.params["dy"])?.let { v -> targets.forEach { it.y += v } }
+                    "set_pos_3d" -> {
+                        val x = plainNum(brick.params["x"])
+                        val y = plainNum(brick.params["y"])
+                        val z = plainNum(brick.params["z"])
+                        for (t in targets) {
+                            if (x != null) t.x = x
+                            if (y != null) t.y = y
+                            if (z != null) t.z = z
+                        }
+                    }
+                    "change_pos_3d" -> {
+                        val dx = plainNum(brick.params["dx"]) ?: 0f
+                        val dy = plainNum(brick.params["dy"]) ?: 0f
+                        val dz = plainNum(brick.params["dz"]) ?: 0f
+                        targets.forEach { it.x += dx; it.y += dy; it.z += dz }
+                    }
+                    "point_direction" -> plainNum(brick.params["deg"])?.let { deg ->
+                        targets.forEach { it.directionDeg = deg }
+                    }
+                    "turn_right" -> plainNum(brick.params["deg"])?.let { deg ->
+                        targets.forEach { it.directionDeg += deg }
+                    }
+                    "turn_left" -> plainNum(brick.params["deg"])?.let { deg ->
+                        targets.forEach { it.directionDeg -= deg }
+                    }
+                    "set_rotation_3d" -> {
+                        val rx = plainNum(brick.params["rx"])
+                        val ry = plainNum(brick.params["ry"])
+                        val rz = plainNum(brick.params["rz"])
+                        if (rx != null || ry != null || rz != null) {
+                            for (t in targets) {
+                                t.customRotation = true
+                                if (rx != null) t.rotX = rx
+                                if (ry != null) t.rotY = ry
+                                if (rz != null) t.rotZ = rz
+                            }
+                        }
+                    }
+                    "rotate_3d" -> {
+                        val rx = plainNum(brick.params["rx"]) ?: 0f
+                        val ry = plainNum(brick.params["ry"]) ?: 0f
+                        val rz = plainNum(brick.params["rz"]) ?: 0f
+                        targets.forEach {
+                            it.customRotation = true
+                            it.rotX += rx; it.rotY += ry; it.rotZ += rz
+                        }
+                    }
+                    "rotate_x" -> plainNum(brick.params["deg"])?.let { d -> targets.forEach { it.customRotation = true; it.rotX += d } }
+                    "rotate_y" -> plainNum(brick.params["deg"])?.let { d -> targets.forEach { it.customRotation = true; it.rotY += d } }
+                    "rotate_z" -> plainNum(brick.params["deg"])?.let { d -> targets.forEach { it.customRotation = true; it.rotZ += d } }
+                    "set_size" -> plainNum(brick.params["size"])?.let { s ->
+                        val clamped = s.coerceIn(1f, 2000f)
+                        targets.forEach { it.scalePercent = clamped }
+                    }
+                    "change_size" -> plainNum(brick.params["delta"])?.let { d ->
+                        targets.forEach { it.scalePercent = (it.scalePercent + d).coerceIn(1f, 2000f) }
+                    }
+                    "set_scale_xyz", "set_object_size" -> {
+                        val sx = plainNum(brick.params["sx"])?.coerceIn(1f, 5000f)
+                        val sy = plainNum(brick.params["sy"])?.coerceIn(1f, 5000f)
+                        val sz = plainNum(brick.params["sz"])?.coerceIn(1f, 5000f)
+                        for (t in targets) {
+                            if (sx != null) t.scaleXPercent = sx
+                            if (sy != null) t.scaleYPercent = sy
+                            if (sz != null) t.scaleZPercent = sz
+                        }
+                    }
+                    "set_layer" -> plainNum(brick.params["layer"])?.toInt()?.let { lv ->
+                        targets.forEach { it.layer = lv }
+                    }
+                    "change_layer" -> plainNum(brick.params["delta"])?.toInt()?.let { dv ->
+                        targets.forEach { it.layer += dv }
+                    }
+                    "go_to_front_layer" -> {
+                        val maxL = r.allStates.maxOfOrNull { it.layer } ?: 0
+                        targets.forEach { it.layer = maxL + 1 }
+                    }
+                    "go_to_back_layer" -> {
+                        val minL = r.allStates.minOfOrNull { it.layer } ?: 0
+                        targets.forEach { it.layer = minL - 1 }
+                    }
+                    "show" -> targets.forEach { it.visible = true }
+                    "hide" -> targets.forEach { it.visible = false }
+                    "set_transparency" -> plainNum(brick.params["alpha"])?.let { a ->
+                        val clamped = a.coerceIn(0f, 100f)
+                        targets.forEach { it.transparencyPercent = clamped }
+                    }
+                    "enable_physics" -> {
+                        val mode = brick.str("type").trim().lowercase()
+                        val isStatic = mode.contains("стат") || mode.contains("static")
+                        targets.forEach {
+                            it.physicsEnabled = true
+                            it.isStaticBody = isStatic
+                        }
+                    }
+                    "disable_physics" -> targets.forEach { it.physicsEnabled = false }
+                    "set_object_color" -> {
+                        val col = resolveScriptColor(brick.str("color"))
+                        if (col != null) {
+                            for (t in targets) {
+                                t.decal?.setColor(col.r, col.g, col.b, t.alpha())
+                                t.modelInstance?.materials?.forEach { m -> m.set(ColorAttribute.createDiffuse(col)) }
+                                t.pbrScene?.modelInstance?.materials?.forEach { m -> m.set(PBRColorAttribute.createBaseColorFactor(col)) }
+                            }
+                        }
+                    }
+                    "set_camera_pos" -> if (editorIs3d) {
+                        val cx = plainNum(brick.params["x"])
+                        val cy = plainNum(brick.params["y"])
+                        val cz = plainNum(brick.params["z"])
+                        if (cx != null || cy != null || cz != null) {
+                            editorCam = editorCam.copy(
+                                x = cx ?: editorCam.x,
+                                y = cy ?: editorCam.y,
+                                z = cz ?: editorCam.z,
+                                isCustom = true
+                            )
+                        }
+                    }
+                    "set_camera_fov" -> plainNum(brick.params["fov"])?.let { fov ->
+                        editorCam = editorCam.copy(fov = fov.coerceIn(15f, 120f), isCustom = true)
+                    }
+                    "set_sky" -> {
+                        applySkySetting(
+                            r,
+                            brick.str("mode", "цвет"),
+                            brick.str("color", "небо"),
+                            brick.str("image")
+                        )
+                    }
+                    "set_ambient_light" -> {
+                        val c = resolveScriptColor(brick.str("color", "белый")) ?: Color.WHITE
+                        runtimeAmbientColor.set(c)
+                        runtimeAmbientIntensity = (plainNum(brick.params["intensity"]) ?: 0.55f).coerceIn(0f, 5f)
+                        applyAmbientToEnvironment()
+                    }
+                }
+            }
+        }
+
+        for (st in r.allStates) {
+            if (!st.sceneObject.id.startsWith("__block__:") && st.sceneObject.scripts.isNotEmpty()) {
+                runStartStack(st, st.sceneObject.scripts)
+            }
+        }
+        for (sf in r.scene.sceneScripts) {
+            if (sf.bricks.isNotEmpty()) {
+                runStartStack(null, sf.bricks)
+            }
+        }
+        for (st in r.allStates) {
+            st.applyTransform()
+        }
+    }
+
+    private fun startEditorSimulation(r: SceneRender) {
+        if (editorSimulating) return
+        editorPreSimCam = editorCam
+        editorPreSimSkyTex = r.skyTexture
+        editorPreSimBg.set(r.background)
+        editorPreSimSnapshots = r.allStates.map { st ->
+            EditorPreSimObject(
+                state = st,
+                x = st.x, y = st.y, z = st.z,
+                rotX = st.rotX, rotY = st.rotY, rotZ = st.rotZ,
+                scalePercent = st.scalePercent,
+                scaleXPercent = st.scaleXPercent,
+                scaleYPercent = st.scaleYPercent,
+                scaleZPercent = st.scaleZPercent,
+                directionDeg = st.directionDeg,
+                customRotation = st.customRotation,
+                visible = st.visible,
+                transparencyPercent = st.transparencyPercent,
+                layer = st.layer,
+                physicsEnabled = st.physicsEnabled,
+                isStaticBody = st.isStaticBody,
+                speechText = st.speechText,
+                overlayText = st.overlayText,
+                overlayTextVisible = st.overlayTextVisible,
+                overlayTextUseCustomPos = st.overlayTextUseCustomPos,
+                overlayTextX = st.overlayTextX,
+                overlayTextY = st.overlayTextY,
+                overlayTextSize = st.overlayTextSize,
+                overlayTextFont = st.overlayTextFont,
+                modelPair = r.models.firstOrNull { it.first === st },
+                pbrPair = r.pbrScenes.firstOrNull { it.first === st }
+            )
+        }
+        // Скрываем синтетические превью-объекты, чтобы блоки create_primitive/spawn_model не создали дубликаты
+        val realStates = ArrayList<ObjectRuntimeState>()
+        for (st in r.allStates) {
+            if (st.sceneObject.id.startsWith("__block__:")) {
+                st.visible = false
+            } else {
+                st.physicsEnabled = false
+                st.vx = 0f; st.vy = 0f; st.vz = 0f
+                realStates.add(st)
+            }
+        }
+        syncPbrVisibility(r)
+
+        r.pendingSpawns.clear()
+        r.pendingRemoves.clear()
+        r.pendingPrimitives.clear()
+        r.pendingColors.clear()
+        r.pendingModelSwaps.clear()
+
+        scriptCamActive = false
+        scriptCamFov = FOV_DEG
+        scriptCamRotZ = 0f
+        cameraFollowTarget = null
+        cameraFollowMode = "third"
+        touchRotateCamera = false
+        touchCamAnglesActive = false
+        touchCamPointerId = -1
+
+        editorPreSimLights = runtimeLights.values.map { it.copy(stdPoint = null, stdDir = null, pbrPoint = null, pbrDir = null) }
+        editorPreSimAmbientColor = Color(runtimeAmbientColor)
+        editorPreSimAmbientIntensity = runtimeAmbientIntensity
+        clearRuntimeLights()
+
+        if (editorUiMode) {
+            editorUiMode = false
+            SceneEditorBridge.uiEditMode = false
+        }
+
+        // Применяем текущую камеру редактора как стартовую камеру теста
+        editorSavedBaseEngine = r.scriptEngine
+        val simEngine = r.scriptEngineFactory?.invoke(realStates)
+        if (simEngine != null) {
+            r.scriptEngine = simEngine
+            simEngine.start()
+        }
+        applyEditorPreviewCamera()
+        scriptCamPos.set(camera.position)
+        scriptCamTarget.set(camera.position).mulAdd(camera.direction, 400f)
+        scriptCamFov = camera.fieldOfView
+        scriptCamRotZ = editorCam.rotZ
+        scriptCamActive = true
+        touchCamYaw = editorCam.rotY
+        touchCamPitch = (-editorCam.rotX).coerceIn(-85f, 85f)
+        touchCamAnglesActive = editorIs3d
+
+        editorSimulating = true
+        SceneEditorBridge.simulating = true
+        SceneEditorBridge.notifyHud()
+    }
+
+    private fun stopEditorSimulation(r: SceneRender) {
+        if (!editorSimulating) return
+        editorSimulating = false
+        SceneEditorBridge.simulating = false
+
+        val simEngine = r.scriptEngine
+        if (simEngine !== editorSavedBaseEngine) {
+            simEngine.dispose()
+        }
+        editorSavedBaseEngine?.let { r.scriptEngine = it }
+        editorSavedBaseEngine = null
+
+        GameMenuBridge.clearOverlays()
+        r.pendingSpawns.clear()
+        r.pendingRemoves.clear()
+        r.pendingPrimitives.clear()
+        r.pendingColors.clear()
+        r.pendingModelSwaps.clear()
+
+        // Удаляем динамически созданные во время теста объекты
+        val kept = editorPreSimSnapshots.map { it.state }.toHashSet()
+        for (st in r.allStates) {
+            if (st !in kept) {
+                st.pbrScene?.let { ps ->
+                    if (st.pbrInManager) {
+                        try { r.pbrManager?.removeScene(ps) } catch (_: Exception) {}
+                        st.pbrInManager = false
+                    }
+                }
+            }
+        }
+        r.allStates.clear()
+        r.models.clear()
+        r.pbrScenes.clear()
+        for (snap in editorPreSimSnapshots) {
+            val st = snap.state
+            st.x = snap.x; st.y = snap.y; st.z = snap.z
+            st.rotX = snap.rotX; st.rotY = snap.rotY; st.rotZ = snap.rotZ
+            st.scalePercent = snap.scalePercent
+            st.scaleXPercent = snap.scaleXPercent
+            st.scaleYPercent = snap.scaleYPercent
+            st.scaleZPercent = snap.scaleZPercent
+            st.directionDeg = snap.directionDeg
+            st.customRotation = snap.customRotation
+            st.visible = snap.visible
+            st.transparencyPercent = snap.transparencyPercent
+            st.layer = snap.layer
+            st.physicsEnabled = snap.physicsEnabled
+            st.isStaticBody = snap.isStaticBody
+            st.vx = 0f; st.vy = 0f; st.vz = 0f
+            st.speechText = snap.speechText
+            st.overlayText = snap.overlayText
+            st.overlayTextVisible = snap.overlayTextVisible
+            st.overlayTextUseCustomPos = snap.overlayTextUseCustomPos
+            st.overlayTextX = snap.overlayTextX
+            st.overlayTextY = snap.overlayTextY
+            st.overlayTextSize = snap.overlayTextSize
+            st.overlayTextFont = snap.overlayTextFont
+            st.applyTransform()
+            r.allStates.add(st)
+            snap.modelPair?.let { r.models.add(it) }
+            snap.pbrPair?.let { r.pbrScenes.add(it) }
+        }
+        editorPreSimSnapshots = emptyList()
+        r.skyTexture = editorPreSimSkyTex
+        r.background.set(editorPreSimBg)
+        clearRuntimeLights()
+        runtimeAmbientColor.set(editorPreSimAmbientColor)
+        runtimeAmbientIntensity = editorPreSimAmbientIntensity
+        applyAmbientToEnvironment()
+        for (l in editorPreSimLights) {
+            upsertRuntimeLight(l.name, l.isDir, l.x, l.y, l.z, l.rotX, l.rotY, l.r, l.g, l.b, l.intensity, l.range, l.enabled)
+        }
+        editorPreSimLights = emptyList()
+        syncPbrVisibility(r)
+
+        editorCam = editorPreSimCam
+        SceneEditorBridge.cameraSnapshot = editorCam
+        scriptCamActive = false
+        cameraFollowTarget = null
+        touchRotateCamera = false
+        touchCamAnglesActive = false
+        touchCamPointerId = -1
+        if (editorCameraPreview) {
+            applyEditorPreviewCamera()
+        } else {
+            camera.fieldOfView = FOV_DEG
+            applyCameraTransform()
+        }
+        SceneEditorBridge.notifyHud()
+    }
+
+    private fun populateEditorScriptObjects(r: SceneRender) {
+        fun plainNum(raw: String?): Float? = raw?.trim()?.replace(',', '.')?.toFloatOrNull()
+
+        val sources = ArrayList<Pair<String, List<RuntimeBrick>>>()
+        for (obj in r.scene.objects) {
+            if (obj.scriptsFilePath.isNotEmpty() && obj.scripts.isNotEmpty()) {
+                sources.add(obj.scriptsFilePath to obj.scripts)
+            }
+        }
+        for (sf in r.scene.sceneScripts) {
+            if (sf.scriptsFilePath.isNotEmpty() && sf.bricks.isNotEmpty()) {
+                sources.add(sf.scriptsFilePath to sf.bricks)
+            }
+        }
+
+        for ((scriptsPath, bricks) in sources) {
+            for ((idx, brick) in bricks.withIndex()) {
+                if (brick.frozen) continue
+                val synthId = "__block__:${scriptsPath}:${brick.id.ifEmpty { idx.toString() }}"
+                if (r.allStates.any { it.sceneObject.id == synthId }) continue
+
+                val spawned: Pair<ObjectRuntimeState, String>? = when (brick.typeId) {
+                    "create_primitive" -> {
+                        val shape = brick.str("shape", "квадрат").trim()
+                        val primName = brick.str("name", "фигура1").trim().ifEmpty { "фигура1" }
+                        val req = CreatePrimitiveRequest(
+                            shape = shape,
+                            name = primName,
+                            x = plainNum(brick.params["x"]) ?: 0f,
+                            y = plainNum(brick.params["y"]) ?: 0f,
+                            z = plainNum(brick.params["z"]) ?: 0f,
+                            sx = (plainNum(brick.params["sx"]) ?: 100f).coerceIn(1f, 5000f),
+                            sy = (plainNum(brick.params["sy"]) ?: 100f).coerceIn(1f, 5000f),
+                            sz = (plainNum(brick.params["sz"]) ?: 100f).coerceIn(1f, 5000f),
+                            rx = plainNum(brick.params["rotX"]) ?: 0f,
+                            ry = plainNum(brick.params["rotY"]) ?: 0f,
+                            rz = plainNum(brick.params["rotZ"]) ?: 0f
+                        )
+                        spawnPrimitiveRuntime(r, req, customId = synthId)?.let { it to primName }
+                    }
+                    "spawn_model" -> {
+                        val modelName = brick.str("model").trim()
+                        if (modelName.isEmpty()) continue
+                        val template = r.scene.modelsByName.entries
+                            .firstOrNull { it.key.equals(modelName, ignoreCase = true) }?.value
+                            ?: r.scene.objects.firstOrNull { it.modelFile != null && it.name.equals(modelName, ignoreCase = true) }
+                        val modelFile = template?.modelFile ?: continue
+                        val spawnedObj = template.copy(
+                            id = synthId,
+                            name = modelName,
+                            x = plainNum(brick.params["x"]) ?: 0f,
+                            y = plainNum(brick.params["y"]) ?: 0f,
+                            z = plainNum(brick.params["z"]) ?: 0f,
+                            rotX = plainNum(brick.params["rotX"]) ?: 0f,
+                            rotY = plainNum(brick.params["rotY"]) ?: 0f,
+                            rotZ = plainNum(brick.params["rotZ"]) ?: 0f,
+                            scaleX = (plainNum(brick.params["sx"]) ?: 100f).coerceIn(1f, 5000f) / 100f,
+                            scaleY = (plainNum(brick.params["sy"]) ?: 100f).coerceIn(1f, 5000f) / 100f,
+                            scaleZ = (plainNum(brick.params["sz"]) ?: 100f).coerceIn(1f, 5000f) / 100f
+                        )
+                        spawnModelRuntime(r, spawnedObj, modelFile)?.let { it to modelName }
+                    }
+                    "create_point_light", "create_dir_light" -> {
+                        val isDir = brick.typeId == "create_dir_light"
+                        val lName = brick.str("name", if (isDir) "солнце1" else "свет1").trim()
+                            .ifEmpty { if (isDir) "солнце1" else "свет1" }
+                        var lx = plainNum(brick.params["x"]) ?: 0f
+                        var ly = plainNum(brick.params["y"]) ?: if (isDir) 320f else 220f
+                        var lz = plainNum(brick.params["z"]) ?: if (isDir) 0f else 180f
+                        var lrx = plainNum(brick.params["rotX"]) ?: -45f
+                        var lry = plainNum(brick.params["rotY"]) ?: -30f
+                        var lCol = resolveScriptColor(brick.str("color", "белый")) ?: Color.WHITE
+                        var lInt = (plainNum(brick.params["intensity"]) ?: if (isDir) 1.2f else 1.5f).coerceIn(0f, 50f)
+                        var lRange = (plainNum(brick.params["range"]) ?: 600f).coerceIn(10f, 10000f)
+                        var lEnabled = true
+                        for (other in bricks) {
+                            if (other.frozen) continue
+                            if (!other.str("name").trim().equals(lName, ignoreCase = true)) continue
+                            when (other.typeId) {
+                                "set_light_pos" -> {
+                                    plainNum(other.params["x"])?.let { lx = it }
+                                    plainNum(other.params["y"])?.let { ly = it }
+                                    plainNum(other.params["z"])?.let { lz = it }
+                                }
+                                "set_light_color" -> resolveScriptColor(other.str("color"))?.let { lCol = it }
+                                "set_light_intensity" -> {
+                                    plainNum(other.params["intensity"])?.let { lInt = it.coerceIn(0f, 50f) }
+                                    plainNum(other.params["range"])?.let { lRange = it.coerceIn(10f, 10000f) }
+                                }
+                                "toggle_light" -> {
+                                    val mode = other.str("mode").trim().lowercase()
+                                    lEnabled = !(mode.contains("выкл") || mode == "off" || mode == "false" || mode == "0")
+                                }
+                            }
+                        }
+                        val lightObj = SceneObject(
+                            name = lName,
+                            image = null,
+                            x = lx, y = ly, z = lz,
+                            id = synthId,
+                            rotX = lrx, rotY = lry, rotZ = 0f,
+                            scaleX = 1f, scaleY = 1f, scaleZ = 1f
+                        )
+                        val st = ObjectRuntimeState(
+                            sceneObject = lightObj,
+                            baseWidth = 60f,
+                            baseHeight = 60f,
+                            baseDepth = 60f,
+                            isLightMarker = true,
+                            lightType = if (isDir) "dir" else "point",
+                            lightColorR = lCol.r,
+                            lightColorG = lCol.g,
+                            lightColorB = lCol.b,
+                            lightIntensity = lInt,
+                            lightRange = lRange,
+                            lightEnabled = lEnabled,
+                            customRotation = true
+                        )
+                        r.allStates.add(st)
+                        upsertRuntimeLight(lName, isDir, lx, ly, lz, lrx, lry, lCol.r, lCol.g, lCol.b, lInt, lRange, lEnabled)
+                        SceneEditorBridge.scriptBlockRefs[synthId] = ScriptBlockRef(
+                            scriptsFilePath = scriptsPath,
+                            blockId = brick.id,
+                            blockIndex = idx,
+                            blockType = brick.typeId,
+                            targetName = lName,
+                            initialTransform = stateToSnapshot(st)
+                        )
+                        null
+                    }
+                    else -> null
+                }
+
+                if (spawned != null) {
+                    val (st, targetName) = spawned
+                    // Применяем сопутствующие блоки размера, поворота и цвета из того же файла для точного превью
+                    for (other in bricks) {
+                        if (other.frozen) continue
+                        val otherTarget = other.str("target").trim()
+                        if (!otherTarget.equals(targetName, ignoreCase = true)) continue
+                        when (other.typeId) {
+                            "set_object_size" -> {
+                                plainNum(other.params["sx"])?.let { st.scaleXPercent = it.coerceIn(1f, 5000f) }
+                                plainNum(other.params["sy"])?.let { st.scaleYPercent = it.coerceIn(1f, 5000f) }
+                                plainNum(other.params["sz"])?.let { st.scaleZPercent = it.coerceIn(1f, 5000f) }
+                            }
+                            "set_rotation_3d" -> {
+                                val rx = plainNum(other.params["rx"])
+                                val ry = plainNum(other.params["ry"])
+                                val rz = plainNum(other.params["rz"])
+                                if (rx != null || ry != null || rz != null) {
+                                    st.customRotation = true
+                                    if (rx != null) st.rotX = rx
+                                    if (ry != null) st.rotY = ry
+                                    if (rz != null) st.rotZ = rz
+                                }
+                            }
+                            "set_object_color" -> {
+                                val col = resolveScriptColor(other.str("color"))
+                                if (col != null) {
+                                    st.modelInstance?.materials?.forEach { m ->
+                                        m.set(ColorAttribute.createDiffuse(col))
+                                    }
+                                    st.pbrScene?.modelInstance?.materials?.forEach { m ->
+                                        m.set(PBRColorAttribute.createBaseColorFactor(col))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    st.applyTransform()
+                    SceneEditorBridge.scriptBlockRefs[synthId] = ScriptBlockRef(
+                        scriptsFilePath = scriptsPath,
+                        blockId = brick.id,
+                        blockIndex = idx,
+                        blockType = brick.typeId,
+                        targetName = targetName,
+                        initialTransform = stateToSnapshot(st)
+                    )
+                }
+            }
+        }
     }
 
     private fun resetEditorViewCamera() {
@@ -1357,18 +2180,22 @@ class YouBlockGame(
         applyCameraTransform()
     }
 
-    private fun stateToSnapshot(st: ObjectRuntimeState) = EditorTransformSnapshot(
-        x = st.x,
-        y = st.y,
-        z = st.z,
-        rotX = st.rotX,
-        rotY = if (st.customRotation) st.rotY else 0f,
-        rotZ = st.rotZ,
-        scaleX = (st.scaleXPercent / 100f).coerceIn(0.05f, 20f),
-        scaleY = (st.scaleYPercent / 100f).coerceIn(0.05f, 20f),
-        scaleZ = (st.scaleZPercent / 100f).coerceIn(0.05f, 20f),
-        rotation2d = 90f - st.directionDeg
-    )
+    private fun stateToSnapshot(st: ObjectRuntimeState): EditorTransformSnapshot {
+        val uniform = (st.scalePercent / 100f).coerceAtLeast(0.01f)
+        return EditorTransformSnapshot(
+            x = st.x,
+            y = st.y,
+            z = st.z,
+            rotX = st.rotX,
+            rotY = if (st.customRotation) st.rotY else 0f,
+            rotZ = st.rotZ,
+            scaleX = ((st.scaleXPercent / 100f) * uniform).coerceIn(0.05f, 20f),
+            scaleY = ((st.scaleYPercent / 100f) * uniform).coerceIn(0.05f, 20f),
+            scaleZ = ((st.scaleZPercent / 100f) * uniform).coerceIn(0.05f, 20f),
+            rotation2d = 90f - st.directionDeg,
+            layer = st.layer
+        )
+    }
 
     private fun applySnapshotToState(st: ObjectRuntimeState, t: EditorTransformSnapshot) {
         st.x = t.x
@@ -1377,9 +2204,11 @@ class YouBlockGame(
         st.rotX = t.rotX
         st.rotY = t.rotY
         st.rotZ = t.rotZ
+        st.scalePercent = 100f
         st.scaleXPercent = t.scaleX.coerceIn(0.05f, 20f) * 100f
         st.scaleYPercent = t.scaleY.coerceIn(0.05f, 20f) * 100f
         st.scaleZPercent = t.scaleZ.coerceIn(0.05f, 20f) * 100f
+        st.layer = t.layer
         if (editorIs3d) {
             st.customRotation = true
         } else {
@@ -1418,6 +2247,40 @@ class YouBlockGame(
                     SceneEditorBridge.orbitMode = cmd.enabled
                     changed = true
                 }
+                is SceneEditorBridge.Command.SetCameraPreview -> {
+                    editorCameraPreview = cmd.enabled
+                    SceneEditorBridge.cameraPreview = cmd.enabled
+                    if (cmd.enabled) {
+                        applyEditorPreviewCamera()
+                    } else {
+                        camera.fieldOfView = FOV_DEG
+                        applyCameraTransform()
+                    }
+                    changed = true
+                }
+                is SceneEditorBridge.Command.SetSimulating -> {
+                    if (cmd.enabled) startEditorSimulation(r) else stopEditorSimulation(r)
+                    changed = true
+                }
+                is SceneEditorBridge.Command.AimCameraAtCenter -> {
+                    val target = if (r.allStates.isNotEmpty()) {
+                        var sx = 0f; var sy = 0f; var sz = 0f
+                        for (st in r.allStates) { sx += st.x; sy += st.y; sz += st.z }
+                        val inv = 1f / r.allStates.size
+                        Vector3(sx * inv, sy * inv, sz * inv)
+                    } else {
+                        Vector3.Zero
+                    }
+                    val dx = target.x - editorCam.x
+                    val dy = target.y - editorCam.y
+                    val dz = target.z - editorCam.z
+                    val horiz = kotlin.math.sqrt(dx * dx + dz * dz).coerceAtLeast(0.001f)
+                    val newPitch = (MathUtils.atan2(dy, horiz) * MathUtils.radiansToDegrees).coerceIn(-85f, 85f)
+                    val newYaw = MathUtils.atan2(-dx, -dz) * MathUtils.radiansToDegrees
+                    editorCam = editorCam.copy(rotX = newPitch, rotY = newYaw, rotZ = 0f, isCustom = true)
+                    SceneEditorBridge.cameraSnapshot = editorCam
+                    changed = true
+                }
                 is SceneEditorBridge.Command.UpdateCamera -> {
                     editorCam = cmd.cam.copy(isCustom = true)
                     SceneEditorBridge.cameraSnapshot = editorCam
@@ -1426,10 +2289,51 @@ class YouBlockGame(
                     val st = r.allStates.firstOrNull { it.sceneObject.id == cmd.id }
                     if (st != null) {
                         applySnapshotToState(st, cmd.transform)
+                        if (st.isLightMarker) syncLightMarkerToRuntime(st)
                         SceneEditorBridge.transformSnapshots[cmd.id] = stateToSnapshot(st)
                     }
                 }
-                is SceneEditorBridge.Command.ResetView -> resetEditorViewCamera()
+                is SceneEditorBridge.Command.SetUiEditMode -> {
+                    editorUiMode = cmd.enabled
+                    SceneEditorBridge.uiEditMode = cmd.enabled
+                    if (cmd.enabled) {
+                        editorSelectedId = null
+                        SceneEditorBridge.selectedId = null
+                        editorCameraPreview = false
+                        SceneEditorBridge.cameraPreview = false
+                        if (editorSelectedUiId == null) {
+                            editorSelectedUiId = editorUiElements.keys.firstOrNull()
+                            SceneEditorBridge.selectedUiId = editorSelectedUiId
+                        }
+                    }
+                    changed = true
+                }
+                is SceneEditorBridge.Command.SelectUi -> {
+                    editorSelectedUiId = cmd.id
+                    SceneEditorBridge.selectedUiId = cmd.id
+                    changed = true
+                }
+                is SceneEditorBridge.Command.UpdateUiElement -> {
+                    editorUiElements[cmd.id]?.let { prev ->
+                        val updated = prev.copy(
+                            x = cmd.x,
+                            y = cmd.y,
+                            w = cmd.w.coerceIn(40f, 1600f),
+                            h = cmd.h.coerceIn(30f, 1200f),
+                            size = cmd.size.coerceIn(8f, 500f)
+                        )
+                        editorUiElements[cmd.id] = updated
+                        SceneEditorBridge.uiSnapshots[cmd.id] = updated
+                        SceneEditorBridge.uiElements = editorUiElements.values.toList()
+                    }
+                }
+                is SceneEditorBridge.Command.ResetView -> {
+                    editorCameraPreview = false
+                    SceneEditorBridge.cameraPreview = false
+                    camera.fieldOfView = FOV_DEG
+                    resetEditorViewCamera()
+                    changed = true
+                }
             }
         }
         if (changed) SceneEditorBridge.notifyHud()
@@ -1476,19 +2380,62 @@ class YouBlockGame(
                 val dx = x0 - edPrevX
                 val dy = y0 - edPrevY
                 if (edMoved && (abs(dx) > 0.05f || abs(dy) > 0.05f)) {
-                    val selId = editorSelectedId
-                    if (editorOrbitMode || selId == null) {
-                        if (editorIs3d) {
-                            val rotSpeed = 0.35f / density
-                            camYaw -= dx * rotSpeed
-                            camPitch = (camPitch + dy * rotSpeed).coerceIn(-85f, 85f)
-                        } else {
-                            val panFactor = (camDist / maxOf(worldH, 1f)) / density
-                            camTarget.x -= dx * panFactor
-                            camTarget.y += dy * panFactor
+                    if (editorUiMode) {
+                        val selUi = editorSelectedUiId
+                        if (selUi != null) {
+                            editorUiElements[selUi]?.let { prev ->
+                                val updated = prev.copy(
+                                    x = prev.x + dx / density,
+                                    y = prev.y - dy / density
+                                )
+                                editorUiElements[selUi] = updated
+                                SceneEditorBridge.uiSnapshots[selUi] = updated
+                                SceneEditorBridge.uiElements = editorUiElements.values.toList()
+                                val now = System.currentTimeMillis()
+                                if (now - edLastHudNotifyMs >= 32L) {
+                                    edLastHudNotifyMs = now
+                                    SceneEditorBridge.notifyHud()
+                                }
+                            }
                         }
                     } else {
-                        applyEditorDrag(r, selId, dx / density, dy / density)
+                        val selId = editorSelectedId
+                        if (editorCameraPreview && (editorOrbitMode || selId == null || selId == SceneEditorBridge.CAMERA_ID)) {
+                            if (editorIs3d) {
+                                val rotSpeed = 0.28f / density
+                                editorCam = editorCam.copy(
+                                    rotY = editorCam.rotY - dx * rotSpeed,
+                                    rotX = (editorCam.rotX - dy * rotSpeed).coerceIn(-85f, 85f),
+                                    isCustom = true
+                                )
+                            } else {
+                                val z = editorCam.zoom.coerceIn(0.1f, 10f)
+                                val panFactor = (1f / z) / density
+                                editorCam = editorCam.copy(
+                                    x = editorCam.x - dx * panFactor,
+                                    y = editorCam.y + dy * panFactor,
+                                    isCustom = true
+                                )
+                            }
+                            SceneEditorBridge.cameraSnapshot = editorCam
+                            val now = System.currentTimeMillis()
+                            if (now - edLastHudNotifyMs >= 32L) {
+                                edLastHudNotifyMs = now
+                                SceneEditorBridge.notifyHud()
+                            }
+                        } else if (editorOrbitMode || selId == null) {
+                            if (editorIs3d) {
+                                val rotSpeed = 0.35f / density
+                                camYaw -= dx * rotSpeed
+                                camPitch = (camPitch + dy * rotSpeed).coerceIn(-85f, 85f)
+                            } else {
+                                val panFactor = (camDist / maxOf(worldH, 1f)) / density
+                                camTarget.x -= dx * panFactor
+                                camTarget.y += dy * panFactor
+                            }
+                        } else {
+                            applyEditorDrag(r, selId, dx / density, dy / density)
+                        }
                     }
                 }
                 edPrevX = x0; edPrevY = y0
@@ -1496,26 +2443,35 @@ class YouBlockGame(
             edPrevPinch = -1f
         } else {
             if (edTouching0 && !edTouching1 && !edMoved) {
-                // Короткий тап: выбираем объект/камеру или снимаем выделение по клику в пустое место
-                val picked = if (editorIs3d) {
-                    val ray = camera.getPickRay(edDownX, edDownY)
-                    SceneEditorRenderer.pick3d(ray, r.allStates, editorCam)
+                if (editorUiMode) {
+                    touch.set(edDownX, edDownY, 0f)
+                    uiViewport.unproject(touch)
+                    val pickedUi = pickEditorUi(touch.x - worldW * 0.5f, touch.y - worldH * 0.5f)
+                    editorSelectedUiId = pickedUi
+                    SceneEditorBridge.selectedUiId = pickedUi
+                    SceneEditorBridge.notifyHud()
                 } else {
-                    val ray = camera.getPickRay(edDownX, edDownY)
-                    if (abs(ray.direction.z) > 0.0001f) {
-                        val t = -ray.origin.z / ray.direction.z
-                        val wx = ray.origin.x + ray.direction.x * t
-                        val wy = ray.origin.y + ray.direction.y * t
-                        SceneEditorRenderer.pick2d(wx, wy, r.allStates, editorCam, r.scene.isVertical, camDist, worldH)
-                    } else null
+                    // Короткий тап: выбираем объект/свет/камеру или снимаем выделение по клику в пустое место
+                    val picked = if (editorIs3d) {
+                        val ray = camera.getPickRay(edDownX, edDownY)
+                        SceneEditorRenderer.pick3d(ray, r.allStates, editorCam)
+                    } else {
+                        val ray = camera.getPickRay(edDownX, edDownY)
+                        if (abs(ray.direction.z) > 0.0001f) {
+                            val t = -ray.origin.z / ray.direction.z
+                            val wx = ray.origin.x + ray.direction.x * t
+                            val wy = ray.origin.y + ray.direction.y * t
+                            SceneEditorRenderer.pick2d(wx, wy, r.allStates, editorCam, r.scene.isVertical, camDist, worldH, frameWorldW = worldW, frameWorldH = worldH)
+                        } else null
+                    }
+                    editorSelectedId = picked
+                    SceneEditorBridge.selectedId = picked
+                    if (picked != null) {
+                        editorOrbitMode = false
+                        SceneEditorBridge.orbitMode = false
+                    }
+                    SceneEditorBridge.notifyHud()
                 }
-                editorSelectedId = picked
-                SceneEditorBridge.selectedId = picked
-                if (picked != null) {
-                    editorOrbitMode = false
-                    SceneEditorBridge.orbitMode = false
-                }
-                SceneEditorBridge.notifyHud()
             }
             edPrevPinch = -1f
         }
@@ -1550,9 +2506,9 @@ class YouBlockGame(
                 }
                 EditorToolMode.ROTATE -> if (editorIs3d) {
                     when (editorAxis) {
-                        EditorAxisMode.X -> c.copy(rotX = (c.rotX + dyDp * 0.45f).coerceIn(-85f, 85f))
+                        EditorAxisMode.X -> c.copy(rotX = (c.rotX - dyDp * 0.45f).coerceIn(-85f, 85f))
                         EditorAxisMode.Z -> c.copy(rotZ = c.rotZ + dxDp * 0.45f)
-                        else -> c.copy(rotY = c.rotY - dxDp * 0.45f, rotX = (c.rotX + dyDp * 0.35f).coerceIn(-85f, 85f))
+                        else -> c.copy(rotY = c.rotY - dxDp * 0.45f, rotX = (c.rotX - dyDp * 0.35f).coerceIn(-85f, 85f))
                     }
                 } else {
                     c.copy(rotZ = c.rotZ + dxDp * 0.5f)
@@ -1614,6 +2570,7 @@ class YouBlockGame(
                 }
             }
             st.applyTransform()
+            if (st.isLightMarker) syncLightMarkerToRuntime(st)
             SceneEditorBridge.transformSnapshots[selId] = stateToSnapshot(st)
         }
         val now = System.currentTimeMillis()
@@ -1621,6 +2578,496 @@ class YouBlockGame(
             edLastHudNotifyMs = now
             SceneEditorBridge.notifyHud()
         }
+    }
+
+    // ---------- Динамический свет и режим редактирования UI ----------
+
+    private fun clearRuntimeLights() {
+        for (l in runtimeLights.values) {
+            l.stdPoint?.let { environment.remove(it) }
+            l.stdDir?.let { environment.remove(it) }
+            pbrManager?.environment?.let { pe ->
+                l.pbrPoint?.let { pe.remove(it) }
+                l.pbrDir?.let { pe.remove(it) }
+            }
+        }
+        runtimeLights.clear()
+        // Восстанавливаем базовый направленный свет
+        for (d in defaultStdDirLights) {
+            if (!environment.has(ColorAttribute.AmbientLight)) {
+                environment.set(ColorAttribute(ColorAttribute.AmbientLight, 0.58f, 0.58f, 0.60f, 1f))
+            }
+            environment.remove(d)
+            environment.add(d)
+        }
+        pbrManager?.environment?.let { pe ->
+            for (d in defaultPbrDirLights) {
+                pe.remove(d)
+                pe.add(d)
+            }
+        }
+        runtimeAmbientColor.set(1f, 1f, 1f, 1f)
+        runtimeAmbientIntensity = 0.58f
+        applyAmbientToEnvironment()
+    }
+
+    private fun applyAmbientToEnvironment() {
+        val r = (runtimeAmbientColor.r * runtimeAmbientIntensity).coerceIn(0f, 2f)
+        val g = (runtimeAmbientColor.g * runtimeAmbientIntensity).coerceIn(0f, 2f)
+        val b = (runtimeAmbientColor.b * runtimeAmbientIntensity).coerceIn(0f, 2f)
+        environment.set(ColorAttribute(ColorAttribute.AmbientLight, r, g, b, 1f))
+    }
+
+    private fun upsertRuntimeLight(
+        name: String,
+        isDir: Boolean,
+        x: Float,
+        y: Float,
+        z: Float,
+        rotX: Float,
+        rotY: Float,
+        r: Float,
+        g: Float,
+        b: Float,
+        intensity: Float,
+        range: Float,
+        enabled: Boolean
+    ) {
+        val key = name.lowercase()
+        val existing = runtimeLights[key]
+        if (existing != null && existing.isDir == isDir) {
+            existing.x = x; existing.y = y; existing.z = z
+            existing.rotX = rotX; existing.rotY = rotY
+            existing.r = r; existing.g = g; existing.b = b
+            existing.intensity = intensity; existing.range = range
+            existing.enabled = enabled
+            syncSingleLight(existing)
+            return
+        }
+        if (existing != null) {
+            existing.stdPoint?.let { environment.remove(it) }
+            existing.stdDir?.let { environment.remove(it) }
+            pbrManager?.environment?.let { pe ->
+                existing.pbrPoint?.let { pe.remove(it) }
+                existing.pbrDir?.let { pe.remove(it) }
+            }
+        }
+        val state = RuntimeLightState(
+            name = name, isDir = isDir,
+            x = x, y = y, z = z, rotX = rotX, rotY = rotY,
+            r = r, g = g, b = b, intensity = intensity, range = range, enabled = enabled
+        )
+        runtimeLights[key] = state
+        syncSingleLight(state)
+    }
+
+    private fun syncSingleLight(l: RuntimeLightState) {
+        val effInt = if (l.enabled) l.intensity.coerceAtLeast(0f) else 0f
+        if (l.isDir) {
+            val dir = SceneEditorRenderer.rotateEuler(Vector3(0f, 0f, -1f), l.rotX, l.rotY, 0f).nor()
+            val sd = l.stdDir ?: DirectionalLight().also { l.stdDir = it; environment.add(it) }
+            sd.set(l.r * effInt, l.g * effInt, l.b * effInt, dir.x, dir.y, dir.z)
+            pbrManager?.environment?.let { pe ->
+                val pd = l.pbrDir ?: DirectionalLightEx().also { l.pbrDir = it; pe.add(it) }
+                pd.color.set(l.r, l.g, l.b, 1f)
+                pd.direction.set(dir)
+                pd.intensity = effInt * 2.2f
+            }
+        } else {
+            val scaledInt = effInt * (l.range * l.range * 0.25f)
+            val sp = l.stdPoint ?: PointLight().also { l.stdPoint = it; environment.add(it) }
+            sp.set(l.r, l.g, l.b, l.x, l.y, l.z, scaledInt)
+            pbrManager?.environment?.let { pe ->
+                val pp = l.pbrPoint ?: PointLightEx().also { l.pbrPoint = it; pe.add(it) }
+                pp.color.set(l.r, l.g, l.b, 1f)
+                pp.position.set(l.x, l.y, l.z)
+                pp.intensity = scaledInt
+                pp.range = l.range
+            }
+        }
+    }
+
+    private fun syncLightMarkerToRuntime(st: ObjectRuntimeState) {
+        upsertRuntimeLight(
+            name = st.name,
+            isDir = st.lightType == "dir",
+            x = st.x, y = st.y, z = st.z,
+            rotX = st.rotX, rotY = st.rotY,
+            r = st.lightColorR, g = st.lightColorG, b = st.lightColorB,
+            intensity = st.lightIntensity, range = st.lightRange, enabled = st.lightEnabled
+        )
+    }
+
+    private fun populateEditorUiElements(r: SceneRender) {
+        editorUiElements.clear()
+        fun plainNum(raw: String?): Float? = raw?.trim()?.replace(',', '.')?.toFloatOrNull()
+        val sources = ArrayList<Pair<String, List<RuntimeBrick>>>()
+        for (obj in r.scene.objects) {
+            if (obj.scriptsFilePath.isNotEmpty() && obj.scripts.isNotEmpty()) {
+                sources.add(obj.scriptsFilePath to obj.scripts)
+            }
+        }
+        for (sf in r.scene.sceneScripts) {
+            if (sf.scriptsFilePath.isNotEmpty() && sf.bricks.isNotEmpty()) {
+                sources.add(sf.scriptsFilePath to sf.bricks)
+            }
+        }
+        for ((scriptsPath, bricks) in sources) {
+            for ((idx, brick) in bricks.withIndex()) {
+                if (brick.frozen) continue
+                val id = "__ui__:${scriptsPath}:${brick.id.ifEmpty { idx.toString() }}"
+                when (brick.typeId) {
+                    "show_joystick" -> {
+                        val name = brick.str("name", "джойстик1").trim().ifEmpty { "джойстик1" }
+                        val x = plainNum(brick.params["x"]) ?: -220f
+                        val y = plainNum(brick.params["y"]) ?: -180f
+                        val size = (plainNum(brick.params["size"]) ?: 130f).coerceIn(40f, 500f)
+                        editorUiElements[id] = EditorUiElement(
+                            id = id, kind = "joystick", name = name, label = name,
+                            x = x, y = y, w = size, h = size, size = size,
+                            scriptsFilePath = scriptsPath, blockId = brick.id, blockIndex = idx, blockType = brick.typeId,
+                            initX = x, initY = y, initW = size, initH = size, initSize = size
+                        )
+                    }
+                    "create_textfield" -> {
+                        val name = brick.str("name", "поле1").trim().ifEmpty { "поле1" }
+                        val x = plainNum(brick.params["x"]) ?: 0f
+                        val y = plainNum(brick.params["y"]) ?: 0f
+                        val w = (plainNum(brick.params["w"]) ?: 220f).coerceIn(40f, 1600f)
+                        val h = (plainNum(brick.params["h"]) ?: 52f).coerceIn(30f, 1200f)
+                        val placeholder = brick.str("placeholder").ifBlank { name }
+                        editorUiElements[id] = EditorUiElement(
+                            id = id, kind = "textfield", name = name, label = placeholder,
+                            x = x, y = y, w = w, h = h, size = h,
+                            scriptsFilePath = scriptsPath, blockId = brick.id, blockIndex = idx, blockType = brick.typeId,
+                            initX = x, initY = y, initW = w, initH = h, initSize = h
+                        )
+                    }
+                    "show_var" -> {
+                        val name = brick.str("name", "переменная").trim().ifEmpty { "переменная" }
+                        var x = plainNum(brick.params["x"]) ?: 0f
+                        var y = plainNum(brick.params["y"]) ?: 180f
+                        var size = 28f
+                        for (other in bricks) {
+                            if (other.frozen) continue
+                            if (!other.str("name").trim().equals(name, ignoreCase = true)) continue
+                            if (other.typeId == "set_var_pos") {
+                                plainNum(other.params["x"])?.let { x = it }
+                                plainNum(other.params["y"])?.let { y = it }
+                            } else if (other.typeId == "set_var_size") {
+                                plainNum(other.params["size"])?.let { size = it.coerceIn(8f, 120f) }
+                            }
+                        }
+                        editorUiElements[id] = EditorUiElement(
+                            id = id, kind = "variable", name = name, label = "$name: 0",
+                            x = x, y = y, w = 180f, h = 44f, size = size,
+                            scriptsFilePath = scriptsPath, blockId = brick.id, blockIndex = idx, blockType = brick.typeId,
+                            initX = x, initY = y, initW = 180f, initH = 44f, initSize = size
+                        )
+                    }
+                    "show_text" -> {
+                        val target = brick.str("target").trim()
+                        var x = plainNum(brick.params["x"]) ?: 0f
+                        var y = plainNum(brick.params["y"]) ?: 200f
+                        var size = 24f
+                        var label = target.ifEmpty { "Текст" }
+                        for (other in bricks) {
+                            if (other.frozen) continue
+                            val match = target.isEmpty() || other.str("target").trim().equals(target, ignoreCase = true)
+                            if (!match) continue
+                            when (other.typeId) {
+                                "set_text_pos" -> {
+                                    plainNum(other.params["x"])?.let { x = it }
+                                    plainNum(other.params["y"])?.let { y = it }
+                                }
+                                "set_text_size" -> plainNum(other.params["size"])?.let { size = it.coerceIn(8f, 120f) }
+                                "set_text" -> other.str("text").takeIf { it.isNotBlank() }?.let { label = it }
+                            }
+                        }
+                        editorUiElements[id] = EditorUiElement(
+                            id = id, kind = "text", name = target, label = label,
+                            x = x, y = y, w = 200f, h = 44f, size = size,
+                            scriptsFilePath = scriptsPath, blockId = brick.id, blockIndex = idx, blockType = brick.typeId,
+                            initX = x, initY = y, initW = 200f, initH = 44f, initSize = size
+                        )
+                    }
+                    "set_video_pos" -> {
+                        val x = plainNum(brick.params["x"]) ?: 0f
+                        val y = plainNum(brick.params["y"]) ?: 0f
+                        val w = (plainNum(brick.params["w"]) ?: 320f).coerceIn(60f, 1600f)
+                        val h = (plainNum(brick.params["h"]) ?: 180f).coerceIn(40f, 1200f)
+                        editorUiElements[id] = EditorUiElement(
+                            id = id, kind = "video", name = "Видео", label = "Видео",
+                            x = x, y = y, w = w, h = h, size = h,
+                            scriptsFilePath = scriptsPath, blockId = brick.id, blockIndex = idx, blockType = brick.typeId,
+                            initX = x, initY = y, initW = w, initH = h, initSize = h
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun pickEditorUi(cx: Float, cy: Float): String? {
+        for (el in editorUiElements.values.reversed()) {
+            when (el.kind) {
+                "joystick" -> {
+                    val r = maxOf(el.size * 0.5f, 36f)
+                    val dx = cx - el.x
+                    val dy = cy - el.y
+                    if (dx * dx + dy * dy <= r * r * 1.25f) return el.id
+                }
+                "textfield", "video" -> {
+                    val hw = maxOf(el.w * 0.5f, 40f)
+                    val hh = maxOf(el.h * 0.5f, 28f)
+                    if (abs(cx - el.x) <= hw && abs(cy - el.y) <= hh) return el.id
+                }
+                else -> {
+                    val hw = maxOf(el.label.length * el.size * 0.34f, 64f)
+                    val hh = maxOf(el.size * 0.85f, 28f)
+                    if (abs(cx - el.x) <= hw && abs(cy - el.y) <= hh) return el.id
+                }
+            }
+        }
+        return null
+    }
+
+    private fun renderEditorUiOverlay() {
+        val midX = worldW * 0.5f
+        val midY = worldH * 0.5f
+        Gdx.gl.glDisable(GL20.GL_DEPTH_TEST)
+        Gdx.gl.glDepthMask(false)
+        Gdx.gl.glEnable(GL20.GL_BLEND)
+        Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA)
+        shapes.projectionMatrix = uiCamera.combined
+
+        // Полупрозрачная подложка, чтобы экранные элементы чётко читались поверх 3D-мира
+        shapes.begin(ShapeRenderer.ShapeType.Filled)
+        shapes.color = Color(0f, 0f, 0f, 0.28f)
+        shapes.rect(0f, 0f, worldW, worldH)
+        for (el in editorUiElements.values) {
+            val px = midX + el.x
+            val py = midY + el.y
+            val sel = el.id == editorSelectedUiId
+            when (el.kind) {
+                "joystick" -> {
+                    val r = (el.size * 0.5f).coerceAtLeast(24f)
+                    shapes.color = if (sel) Color(0.43f, 0.36f, 0.96f, 0.48f) else Color(0.22f, 0.22f, 0.26f, 0.48f)
+                    shapes.circle(px, py, r, 32)
+                    shapes.color = if (sel) Color(0.9f, 0.92f, 1f, 0.85f) else Color(0.75f, 0.78f, 0.84f, 0.68f)
+                    shapes.circle(px, py, r * 0.38f, 24)
+                }
+                "textfield" -> {
+                    shapes.color = if (sel) Color(0.12f, 0.62f, 0.55f, 0.45f) else Color(0.14f, 0.16f, 0.18f, 0.78f)
+                    shapes.rect(px - el.w * 0.5f, py - el.h * 0.5f, el.w, el.h)
+                }
+                "video" -> {
+                    shapes.color = if (sel) Color(0.69f, 0.23f, 0.49f, 0.45f) else Color(0.32f, 0.12f, 0.25f, 0.45f)
+                    shapes.rect(px - el.w * 0.5f, py - el.h * 0.5f, el.w, el.h)
+                }
+                else -> {
+                    val hw = maxOf(el.label.length * el.size * 0.32f, 56f)
+                    val hh = maxOf(el.size * 0.75f, 24f)
+                    shapes.color = if (sel) Color(0.85f, 0.31f, 0.34f, 0.35f) else Color(0.12f, 0.12f, 0.15f, 0.58f)
+                    shapes.rect(px - hw, py - hh, hw * 2f, hh * 2f)
+                }
+            }
+        }
+        shapes.end()
+
+        shapes.begin(ShapeRenderer.ShapeType.Line)
+        // Центральные направляющие экрана
+        shapes.color = Color(1f, 1f, 1f, 0.22f)
+        shapes.line(midX, 0f, midX, worldH)
+        shapes.line(0f, midY, worldW, midY)
+        shapes.color = Color(1f, 0.84f, 0.31f, 0.45f)
+        shapes.rect(4f, 4f, worldW - 8f, worldH - 8f)
+        for (el in editorUiElements.values) {
+            val px = midX + el.x
+            val py = midY + el.y
+            val sel = el.id == editorSelectedUiId
+            shapes.color = if (sel) Color(1f, 0.86f, 0.25f, 1f) else Color(1f, 1f, 1f, 0.6f)
+            when (el.kind) {
+                "joystick" -> {
+                    val r = (el.size * 0.5f).coerceAtLeast(24f)
+                    shapes.circle(px, py, r, 32)
+                    if (sel) shapes.rect(px - r, py - r, r * 2f, r * 2f)
+                }
+                "textfield", "video" -> {
+                    shapes.rect(px - el.w * 0.5f, py - el.h * 0.5f, el.w, el.h)
+                }
+                else -> {
+                    val hw = maxOf(el.label.length * el.size * 0.32f, 56f)
+                    val hh = maxOf(el.size * 0.75f, 24f)
+                    shapes.rect(px - hw, py - hh, hw * 2f, hh * 2f)
+                }
+            }
+        }
+        shapes.end()
+
+        batch.projectionMatrix = uiCamera.combined
+        batch.begin()
+        for (el in editorUiElements.values) {
+            val px = midX + el.x
+            val py = midY + el.y
+            val scale = when (el.kind) {
+                "variable", "text" -> (el.size / 36f).coerceIn(0.45f, 1.8f)
+                else -> 0.55f
+            }
+            font.data.setScale(scale)
+            font.color = if (el.id == editorSelectedUiId) Color(1f, 0.94f, 0.55f, 1f) else Color.WHITE
+            layout.setText(font, el.label)
+            font.draw(batch, layout, px - layout.width * 0.5f, py + layout.height * 0.5f)
+        }
+        font.data.setScale(1f)
+        font.color = Color.WHITE
+        batch.end()
+        Gdx.gl.glDepthMask(true)
+    }
+
+    private fun applyRuntimeCamera(r: SceneRender) {
+        val followName = cameraFollowTarget
+        val followObj = if (followName != null) {
+            r.allStates.firstOrNull { it.name.equals(followName, ignoreCase = true) }
+        } else {
+            null
+        }
+        if (followObj != null) {
+            camera.fieldOfView = scriptCamFov
+            val yawDeg = if (followObj.customRotation) followObj.rotY else (90f - followObj.directionDeg)
+            val objYawRad = yawDeg * MathUtils.degreesToRadians
+            val fwdX = MathUtils.sin(objYawRad)
+            val fwdZ = MathUtils.cos(objYawRad)
+            val rightX = MathUtils.cos(objYawRad)
+            val rightZ = -MathUtils.sin(objYawRad)
+            val ox = cameraFollowOffset.x
+            val oy = cameraFollowOffset.y
+            val oz = cameraFollowOffset.z
+            when (cameraFollowMode) {
+                "first" -> {
+                    val eyeY = if (abs(oy) > 0.01f) oy else 60f
+                    camera.position.set(
+                        followObj.x + rightX * ox,
+                        followObj.y + eyeY,
+                        followObj.z + rightZ * ox
+                    )
+                    if (touchCamAnglesActive) {
+                        applyTouchLookDirection()
+                    } else {
+                        camera.direction.set(fwdX, 0f, fwdZ).nor()
+                        camera.up.set(0f, 1f, 0f)
+                    }
+                }
+                "second" -> {
+                    val dist = cameraFollowOffset.len().coerceAtLeast(120f)
+                    if (touchCamAnglesActive) {
+                        val yawRad = touchCamYaw * MathUtils.degreesToRadians
+                        val pitchRad = touchCamPitch * MathUtils.degreesToRadians
+                        val sinP = MathUtils.sin(pitchRad)
+                        val cosP = MathUtils.cos(pitchRad)
+                        val sinY = MathUtils.sin(yawRad)
+                        val cosY = MathUtils.cos(yawRad)
+                        camera.position.set(
+                            followObj.x + dist * cosP * sinY,
+                            followObj.y + dist * sinP,
+                            followObj.z + dist * cosP * cosY
+                        )
+                        camera.up.set(-sinP * sinY, cosP, -sinP * cosY).nor()
+                        camera.lookAt(followObj.x, followObj.y, followObj.z)
+                    } else {
+                        val frontDist = abs(oz).coerceAtLeast(120f)
+                        camera.position.set(
+                            followObj.x + fwdX * frontDist + rightX * ox,
+                            followObj.y + oy,
+                            followObj.z + fwdZ * frontDist + rightZ * ox
+                        )
+                        camera.up.set(0f, 1f, 0f)
+                        camera.lookAt(followObj.x, followObj.y, followObj.z)
+                    }
+                }
+                else -> {
+                    if (touchCamAnglesActive) {
+                        val dist = cameraFollowOffset.len().coerceAtLeast(10f)
+                        val yawRad = touchCamYaw * MathUtils.degreesToRadians
+                        val pitchRad = touchCamPitch * MathUtils.degreesToRadians
+                        val sinP = MathUtils.sin(pitchRad)
+                        val cosP = MathUtils.cos(pitchRad)
+                        val sinY = MathUtils.sin(yawRad)
+                        val cosY = MathUtils.cos(yawRad)
+                        camera.position.set(
+                            followObj.x + dist * cosP * sinY,
+                            followObj.y + dist * sinP,
+                            followObj.z + dist * cosP * cosY
+                        )
+                        camera.up.set(-sinP * sinY, cosP, -sinP * cosY).nor()
+                        camera.lookAt(followObj.x, followObj.y, followObj.z)
+                    } else {
+                        val backDist = abs(oz)
+                        camera.position.set(
+                            followObj.x - fwdX * backDist + rightX * ox,
+                            followObj.y + oy,
+                            followObj.z - fwdZ * backDist + rightZ * ox
+                        )
+                        camera.up.set(0f, 1f, 0f)
+                        if (ox * ox + oy * oy + oz * oz > 0.01f) {
+                            camera.lookAt(followObj.x, followObj.y, followObj.z)
+                        } else {
+                            camera.direction.set(fwdX, 0f, fwdZ).nor()
+                        }
+                    }
+                }
+            }
+            updateClipPlanes(
+                isFirstPerson = cameraFollowMode == "first",
+                distHint = if (cameraFollowMode == "first") 100f else cameraFollowOffset.len().coerceAtLeast(camDist)
+            )
+            camera.update()
+        } else if (scriptCamActive) {
+            camera.fieldOfView = scriptCamFov
+            camera.position.set(scriptCamPos)
+            if (touchCamAnglesActive) {
+                applyTouchLookDirection()
+            } else {
+                camera.up.set(0f, 1f, 0f)
+                camera.lookAt(scriptCamTarget)
+            }
+            updateClipPlanes(
+                isFirstPerson = false,
+                distHint = maxOf(scriptCamPos.dst(scriptCamTarget), 200f)
+            )
+            camera.update()
+        } else if (touchCamAnglesActive) {
+            camera.fieldOfView = scriptCamFov
+            applyTouchLookDirection()
+            updateClipPlanes(isFirstPerson = false, distHint = camDist)
+            camera.update()
+        }
+    }
+
+    private fun applyEditorPreviewCamera() {
+        val cam = editorCam
+        if (editorIs3d) {
+            camera.fieldOfView = cam.fov.coerceIn(15f, 120f)
+            camera.position.set(cam.x, cam.y, cam.z)
+            val fwd = SceneEditorRenderer.rotateEuler(Vector3(0f, 0f, -1f), cam.rotX, cam.rotY, cam.rotZ).nor()
+            val up = SceneEditorRenderer.rotateEuler(Vector3(0f, 1f, 0f), cam.rotX, cam.rotY, cam.rotZ).nor()
+            camera.direction.set(fwd)
+            camera.up.set(up)
+            updateClipPlanes(isFirstPerson = false, distHint = maxOf(camera.position.len(), 300f))
+            camera.update()
+        } else {
+            val zDist = worldH / cam.zoom.coerceIn(0.1f, 10f)
+            camera.fieldOfView = FOV_DEG
+            camera.position.set(cam.x, cam.y, zDist)
+            val rad = cam.rotZ * MathUtils.degreesToRadians
+            camera.up.set(-MathUtils.sin(rad), MathUtils.cos(rad), 0f)
+            camera.lookAt(cam.x, cam.y, 0f)
+            updateClipPlanes(isFirstPerson = false, distHint = zDist)
+            camera.update()
+        }
+        camForward.set(camera.direction).nor()
+        camRight.set(camForward).crs(camera.up).nor()
+        camUp.set(camRight).crs(camForward).nor()
     }
 
     private fun applySavedSceneCamera(r: SceneRender) {
@@ -1632,10 +3079,12 @@ class YouBlockGame(
         if (is3d) {
             scriptCamPos.set(cam.x, cam.y, cam.z)
             scriptCamFov = cam.fov.coerceIn(15f, 120f)
+            scriptCamRotZ = cam.rotZ
             camera.fieldOfView = scriptCamFov
             camera.position.set(scriptCamPos)
             touchCamYaw = cam.rotY
-            touchCamPitch = cam.rotX.coerceIn(-85f, 85f)
+            // SceneEditorRenderer.rotateEuler uses +sin(rotX) for direction.y, while applyTouchLookDirection uses -sin(pitch)
+            touchCamPitch = (-cam.rotX).coerceIn(-85f, 85f)
             touchCamAnglesActive = true
             applyTouchLookDirection()
             scriptCamTarget.set(camera.position).mulAdd(camera.direction, 400f)
@@ -1646,6 +3095,7 @@ class YouBlockGame(
             scriptCamPos.set(cam.x, cam.y, zDist)
             scriptCamTarget.set(cam.x, cam.y, 0f)
             scriptCamFov = FOV_DEG
+            scriptCamRotZ = cam.rotZ
             camera.fieldOfView = FOV_DEG
             camera.position.set(scriptCamPos)
             val rad = cam.rotZ * MathUtils.degreesToRadians
@@ -1667,6 +3117,18 @@ class YouBlockGame(
         applyCameraTransform()
     }
 
+    private fun updateClipPlanes(isFirstPerson: Boolean = false, distHint: Float = camDist) {
+        val nearPlane = if (isFirstPerson) {
+            1.5f
+        } else {
+            (distHint * 0.01f).coerceIn(2f, 40f)
+        }
+        val farPlane = maxOf(worldH * 15f, distHint * 12f, 9000f)
+            .coerceAtMost(maxOf(nearPlane * 4000f, 12000f))
+        camera.near = nearPlane
+        camera.far = farPlane
+    }
+
     private fun applyCameraTransform() {
         val yawRad = camYaw * MathUtils.degreesToRadians
         val pitchRad = camPitch * MathUtils.degreesToRadians
@@ -1678,8 +3140,7 @@ class YouBlockGame(
         val oy = camDist * sinP
         val oz = camDist * cosP * cosY
 
-        camera.near = minOf(1f, camDist * 0.01f).coerceAtLeast(0.05f)
-        camera.far = maxOf(worldH * 25f, camDist * 20f)
+        updateClipPlanes(isFirstPerson = false, distHint = camDist)
         camera.position.set(camTarget.x + ox, camTarget.y + oy, camTarget.z + oz)
         camera.up.set(-sinP * sinY, cosP, -sinP * cosY).nor()
         camera.lookAt(camTarget.x, camTarget.y, camTarget.z)
@@ -1695,7 +3156,7 @@ class YouBlockGame(
         val followObj = if (followName != null) {
             current?.allStates?.firstOrNull { it.name.equals(followName, ignoreCase = true) }
         } else null
-        if (followObj != null) {
+        if (followObj != null && cameraFollowMode != "first") {
             val ox = camera.position.x - followObj.x
             val oy = camera.position.y - followObj.y
             val oz = camera.position.z - followObj.z
@@ -1719,6 +3180,9 @@ class YouBlockGame(
         val cosY = MathUtils.cos(yawRad)
         camera.direction.set(-cosP * sinY, -sinP, -cosP * cosY).nor()
         camera.up.set(-sinP * sinY, cosP, -sinP * cosY).nor()
+        if (abs(scriptCamRotZ) > 0.001f) {
+            camera.up.rotate(camera.direction, -scriptCamRotZ).nor()
+        }
     }
 
     private fun updateTouchCameraRotation(r: SceneRender): Boolean {
@@ -1771,7 +3235,7 @@ class YouBlockGame(
         val followObj = if (followName != null) {
             current?.allStates?.firstOrNull { it.name.equals(followName, ignoreCase = true) }
         } else null
-        if (followObj != null) {
+        if (followObj != null && cameraFollowMode != "first") {
             camTarget.set(followObj.x, followObj.y, followObj.z)
             val ox = camera.position.x - camTarget.x
             val oy = camera.position.y - camTarget.y
@@ -1898,9 +3362,11 @@ class YouBlockGame(
 
     // ---------- Ввод ----------
 
+    private fun isMenuHorizontal() = worldW > worldH
     private fun menuCenterX() = worldW - MARGIN
     private fun menuCenterY() = worldH - MARGIN
-    private fun panelY(i: Int) = menuCenterY() - i * GAP
+    private fun panelX(i: Int) = if (isMenuHorizontal()) menuCenterX() - i * GAP else menuCenterX()
+    private fun panelY(i: Int) = if (isMenuHorizontal()) menuCenterY() else menuCenterY() - i * GAP
 
     private fun handleUi(): Boolean {
         if (!Gdx.input.justTouched()) return false
@@ -1916,11 +3382,11 @@ class YouBlockGame(
         }
         if (!menuOpen) return false
 
-        if (itemScale(1) > 0.8f && inCircle(tx, ty, cx, panelY(1), SUB_R + 8f)) {
+        if (itemScale(1) > 0.8f && inCircle(tx, ty, panelX(1), panelY(1), SUB_R + 8f)) {
             showCoords = !showCoords
             return true
         }
-        if (itemScale(2) > 0.8f && inCircle(tx, ty, cx, panelY(2), SUB_R + 8f)) {
+        if (itemScale(2) > 0.8f && inCircle(tx, ty, panelX(2), panelY(2), SUB_R + 8f)) {
             onExit()
             return true
         }
@@ -2067,13 +3533,24 @@ class YouBlockGame(
                 ?: r.scene.objects.firstOrNull { it.modelFile != null && it.name.equals(req.name, ignoreCase = true) }
                 ?: continue
             val modelFile = template.modelFile ?: continue
-            val spawnedObj = template.copy(x = req.x, y = req.y, z = req.z)
-            spawnModelRuntime(r, spawnedObj, modelFile)
+            val spawnedObj = template.copy(
+                name = req.name,
+                x = req.x,
+                y = req.y,
+                z = req.z,
+                rotX = req.rx,
+                rotY = req.ry,
+                rotZ = req.rz,
+                scaleX = req.sx / 100f,
+                scaleY = req.sy / 100f,
+                scaleZ = req.sz / 100f
+            )
+            spawnModelRuntime(r, spawnedObj, modelFile)?.let { r.scriptEngine.onObjectSpawned(it) }
         }
 
         while (r.pendingPrimitives.isNotEmpty()) {
             val req = r.pendingPrimitives.removeFirst()
-            spawnPrimitiveRuntime(r, req)
+            spawnPrimitiveRuntime(r, req)?.let { r.scriptEngine.onObjectSpawned(it) }
         }
 
         while (r.pendingColors.isNotEmpty()) {
@@ -2166,6 +3643,7 @@ class YouBlockGame(
                     st.pbrInManager = true
                     st.modelFitScale = fitK
                     st.modelCenter.set(fitCenter)
+                    st.meshCollider = StaticMeshCollider.fromModelInstance(pbrScene.modelInstance)
                     r.pbrScenes.add(st to pbrScene)
                 }
                 lower.endsWith(".g3db") || lower.endsWith(".g3dj") -> {
@@ -2177,6 +3655,7 @@ class YouBlockGame(
                     st.modelInstance = inst
                     st.modelFitScale = fitK
                     st.modelCenter.set(fitCenter)
+                    st.meshCollider = StaticMeshCollider.fromModelInstance(inst)
                     r.models.add(st to inst)
                 }
                 else -> {
@@ -2209,6 +3688,7 @@ class YouBlockGame(
                     st.modelInstance = inst
                     st.modelFitScale = k
                     st.modelCenter.set(cx, cy, cz)
+                    st.meshCollider = StaticMeshCollider.fromParsedObj(parsed)
                     r.models.add(st to inst)
                 }
             }
@@ -2218,11 +3698,74 @@ class YouBlockGame(
         }
     }
 
-    private fun spawnPrimitiveRuntime(r: SceneRender, req: CreatePrimitiveRequest) {
-        val mat = Material(ColorAttribute.createDiffuse(Color(0.88f, 0.90f, 0.93f, 1f)))
-        val attrs = (VertexAttributes.Usage.Position or VertexAttributes.Usage.Normal).toLong()
-        val key = req.shape.trim().lowercase()
-        val model = try {
+    private fun createPrimitivePixmap(shape: String): PreparedPixmap {
+        val size = 256
+        val pm = Pixmap(size, size, Pixmap.Format.RGBA8888)
+        pm.setColor(0f, 0f, 0f, 0f)
+        pm.fill()
+        val key = shape.trim().lowercase()
+        val hasAlpha: Boolean
+        when {
+            key.contains("круг") || key.contains("circle") || key.contains("disc") -> {
+                pm.setColor(0.92f, 0.93f, 0.95f, 1f)
+                pm.fillCircle(size / 2, size / 2, size / 2 - 6)
+                hasAlpha = true
+            }
+            key.contains("треуг") || key.contains("triangle") -> {
+                pm.setColor(0.92f, 0.93f, 0.95f, 1f)
+                pm.fillTriangle(size / 2, 12, 12, size - 12, size - 12, size - 12)
+                hasAlpha = true
+            }
+            key.contains("цилиндр") || key.contains("cylinder") -> {
+                // Силуэт цилиндра: тело + округлые основания
+                val bodyX = 40
+                val bodyW = size - 80
+                val topY = 42
+                val botY = size - 42
+                val capRx = bodyW / 2
+                val capRy = 22
+                pm.setColor(0.80f, 0.82f, 0.85f, 1f)
+                pm.fillRectangle(bodyX, topY, bodyW, botY - topY)
+                // Нижний эллипс
+                for (dy in -capRy..capRy) {
+                    val t = dy.toFloat() / capRy
+                    val hw = (capRx * kotlin.math.sqrt((1f - t * t).coerceAtLeast(0f))).toInt()
+                    pm.drawLine(size / 2 - hw, botY + dy, size / 2 + hw, botY + dy)
+                }
+                // Верхний эллипс (чуть светлее)
+                pm.setColor(0.95f, 0.96f, 0.98f, 1f)
+                for (dy in -capRy..capRy) {
+                    val t = dy.toFloat() / capRy
+                    val hw = (capRx * kotlin.math.sqrt((1f - t * t).coerceAtLeast(0f))).toInt()
+                    pm.drawLine(size / 2 - hw, topY + dy, size / 2 + hw, topY + dy)
+                }
+                hasAlpha = true
+            }
+            else -> {
+                pm.setColor(0.92f, 0.93f, 0.95f, 1f)
+                pm.fillRectangle(0, 0, size, size)
+                hasAlpha = false
+            }
+        }
+        return PreparedPixmap(pixmap = pm, hasAlpha = hasAlpha, hasSemiTransparency = false)
+    }
+
+    private fun buildPrimitiveModel(shape: String, texture: Texture? = null, hasAlpha: Boolean = false): Model? {
+        val mat = if (texture != null) {
+            Material(
+                TextureAttribute.createDiffuse(texture),
+                ColorAttribute.createDiffuse(Color.WHITE)
+            ).apply {
+                if (hasAlpha) set(FloatAttribute.createAlphaTest(0.45f))
+            }
+        } else {
+            Material(ColorAttribute.createDiffuse(Color(0.88f, 0.90f, 0.93f, 1f)))
+        }
+        val attrs = (VertexAttributes.Usage.Position or
+            VertexAttributes.Usage.Normal or
+            VertexAttributes.Usage.TextureCoordinates).toLong()
+        val key = shape.trim().lowercase()
+        return try {
             when {
                 key.contains("круг") || key.contains("circle") || key.contains("disc") -> buildDiscModel(mat, attrs)
                 key.contains("треуг") || key.contains("triangle") -> buildTrianglePrismModel(mat, attrs)
@@ -2230,9 +3773,17 @@ class YouBlockGame(
                 else -> ModelBuilder().createBox(1f, 1f, 1f, mat, attrs)
             }
         } catch (e: Exception) {
-            Gdx.app?.error("YouBlock", "Primitive build failed: ${req.shape}", e)
-            return
+            Gdx.app?.error("YouBlock", "Primitive build failed: $shape", e)
+            null
         }
+    }
+
+    private fun spawnPrimitiveRuntime(
+        r: SceneRender,
+        req: CreatePrimitiveRequest,
+        customId: String = ""
+    ): ObjectRuntimeState? {
+        val model = buildPrimitiveModel(req.shape) ?: return null
         r.loadedModels.add(model)
         val obj = SceneObject(
             name = req.name,
@@ -2240,7 +3791,14 @@ class YouBlockGame(
             x = req.x,
             y = req.y,
             scale = 1f,
-            z = req.z
+            id = customId,
+            z = req.z,
+            rotX = req.rx,
+            rotY = req.ry,
+            rotZ = req.rz,
+            scaleX = req.sx.coerceIn(1f, 5000f) / 100f,
+            scaleY = req.sy.coerceIn(1f, 5000f) / 100f,
+            scaleZ = req.sz.coerceIn(1f, 5000f) / 100f
         )
         val inst = ModelInstance(model)
         val st = ObjectRuntimeState(
@@ -2250,6 +3808,10 @@ class YouBlockGame(
             baseDepth = 100f,
             modelInstance = inst,
             modelFitScale = 100f,
+            rotX = req.rx,
+            rotY = req.ry,
+            rotZ = req.rz,
+            customRotation = req.rx != 0f || req.ry != 0f || req.rz != 0f,
             scaleXPercent = req.sx.coerceIn(1f, 5000f),
             scaleYPercent = req.sy.coerceIn(1f, 5000f),
             scaleZPercent = req.sz.coerceIn(1f, 5000f)
@@ -2257,6 +3819,7 @@ class YouBlockGame(
         st.applyTransform()
         r.allStates.add(st)
         r.models.add(st to inst)
+        return st
     }
 
     private fun buildDiscModel(mat: Material, attrs: Long): Model {
@@ -2267,8 +3830,8 @@ class YouBlockGame(
         val r = 0.5f
         val zF = 0.5f
         val zB = -0.5f
-        val cF = MeshPartBuilder.VertexInfo().setPos(0f, 0f, zF).setNor(0f, 0f, 1f)
-        val cB = MeshPartBuilder.VertexInfo().setPos(0f, 0f, zB).setNor(0f, 0f, -1f)
+        val cF = MeshPartBuilder.VertexInfo().setPos(0f, 0f, zF).setNor(0f, 0f, 1f).setUV(0.5f, 0.5f)
+        val cB = MeshPartBuilder.VertexInfo().setPos(0f, 0f, zB).setNor(0f, 0f, -1f).setUV(0.5f, 0.5f)
         for (i in 0 until segments) {
             val a0 = (i * MathUtils.PI2) / segments
             val a1 = ((i + 1) * MathUtils.PI2) / segments
@@ -2276,20 +3839,22 @@ class YouBlockGame(
             val y0 = MathUtils.sin(a0) * r
             val x1 = MathUtils.cos(a1) * r
             val y1 = MathUtils.sin(a1) * r
-            val f0 = MeshPartBuilder.VertexInfo().setPos(x0, y0, zF).setNor(0f, 0f, 1f)
-            val f1 = MeshPartBuilder.VertexInfo().setPos(x1, y1, zF).setNor(0f, 0f, 1f)
+            val f0 = MeshPartBuilder.VertexInfo().setPos(x0, y0, zF).setNor(0f, 0f, 1f).setUV(x0 + 0.5f, 0.5f - y0)
+            val f1 = MeshPartBuilder.VertexInfo().setPos(x1, y1, zF).setNor(0f, 0f, 1f).setUV(x1 + 0.5f, 0.5f - y1)
             part.triangle(cF, f0, f1)
-            val b0 = MeshPartBuilder.VertexInfo().setPos(x0, y0, zB).setNor(0f, 0f, -1f)
-            val b1 = MeshPartBuilder.VertexInfo().setPos(x1, y1, zB).setNor(0f, 0f, -1f)
+            val b0 = MeshPartBuilder.VertexInfo().setPos(x0, y0, zB).setNor(0f, 0f, -1f).setUV(0.5f - x0, 0.5f - y0)
+            val b1 = MeshPartBuilder.VertexInfo().setPos(x1, y1, zB).setNor(0f, 0f, -1f).setUV(0.5f - x1, 0.5f - y1)
             part.triangle(cB, b1, b0)
             val nx0 = MathUtils.cos(a0)
             val ny0 = MathUtils.sin(a0)
             val nx1 = MathUtils.cos(a1)
             val ny1 = MathUtils.sin(a1)
-            val sf0 = MeshPartBuilder.VertexInfo().setPos(x0, y0, zF).setNor(nx0, ny0, 0f)
-            val sf1 = MeshPartBuilder.VertexInfo().setPos(x1, y1, zF).setNor(nx1, ny1, 0f)
-            val sb0 = MeshPartBuilder.VertexInfo().setPos(x0, y0, zB).setNor(nx0, ny0, 0f)
-            val sb1 = MeshPartBuilder.VertexInfo().setPos(x1, y1, zB).setNor(nx1, ny1, 0f)
+            val u0 = i.toFloat() / segments
+            val u1 = (i + 1).toFloat() / segments
+            val sf0 = MeshPartBuilder.VertexInfo().setPos(x0, y0, zF).setNor(nx0, ny0, 0f).setUV(u0, 0f)
+            val sf1 = MeshPartBuilder.VertexInfo().setPos(x1, y1, zF).setNor(nx1, ny1, 0f).setUV(u1, 0f)
+            val sb0 = MeshPartBuilder.VertexInfo().setPos(x0, y0, zB).setNor(nx0, ny0, 0f).setUV(u0, 1f)
+            val sb1 = MeshPartBuilder.VertexInfo().setPos(x1, y1, zB).setNor(nx1, ny1, 0f).setUV(u1, 1f)
             part.triangle(sf0, sb0, sb1)
             part.triangle(sf0, sb1, sf1)
         }
@@ -2307,13 +3872,13 @@ class YouBlockGame(
             0.5f to -0.5f,
             0f to 0.5f
         )
-        val f0 = MeshPartBuilder.VertexInfo().setPos(pts[0].first, pts[0].second, zF).setNor(0f, 0f, 1f)
-        val f1 = MeshPartBuilder.VertexInfo().setPos(pts[1].first, pts[1].second, zF).setNor(0f, 0f, 1f)
-        val f2 = MeshPartBuilder.VertexInfo().setPos(pts[2].first, pts[2].second, zF).setNor(0f, 0f, 1f)
+        val f0 = MeshPartBuilder.VertexInfo().setPos(pts[0].first, pts[0].second, zF).setNor(0f, 0f, 1f).setUV(0f, 1f)
+        val f1 = MeshPartBuilder.VertexInfo().setPos(pts[1].first, pts[1].second, zF).setNor(0f, 0f, 1f).setUV(1f, 1f)
+        val f2 = MeshPartBuilder.VertexInfo().setPos(pts[2].first, pts[2].second, zF).setNor(0f, 0f, 1f).setUV(0.5f, 0f)
         part.triangle(f0, f1, f2)
-        val b0 = MeshPartBuilder.VertexInfo().setPos(pts[0].first, pts[0].second, zB).setNor(0f, 0f, -1f)
-        val b1 = MeshPartBuilder.VertexInfo().setPos(pts[1].first, pts[1].second, zB).setNor(0f, 0f, -1f)
-        val b2 = MeshPartBuilder.VertexInfo().setPos(pts[2].first, pts[2].second, zB).setNor(0f, 0f, -1f)
+        val b0 = MeshPartBuilder.VertexInfo().setPos(pts[0].first, pts[0].second, zB).setNor(0f, 0f, -1f).setUV(1f, 1f)
+        val b1 = MeshPartBuilder.VertexInfo().setPos(pts[1].first, pts[1].second, zB).setNor(0f, 0f, -1f).setUV(0f, 1f)
+        val b2 = MeshPartBuilder.VertexInfo().setPos(pts[2].first, pts[2].second, zB).setNor(0f, 0f, -1f).setUV(0.5f, 0f)
         part.triangle(b0, b2, b1)
         for (i in 0 until 3) {
             val p0 = pts[i]
@@ -2323,10 +3888,10 @@ class YouBlockGame(
             val len = kotlin.math.sqrt(ex * ex + ey * ey).coerceAtLeast(0.0001f)
             val nx = ey / len
             val ny = -ex / len
-            val sf0 = MeshPartBuilder.VertexInfo().setPos(p0.first, p0.second, zF).setNor(nx, ny, 0f)
-            val sf1 = MeshPartBuilder.VertexInfo().setPos(p1.first, p1.second, zF).setNor(nx, ny, 0f)
-            val sb0 = MeshPartBuilder.VertexInfo().setPos(p0.first, p0.second, zB).setNor(nx, ny, 0f)
-            val sb1 = MeshPartBuilder.VertexInfo().setPos(p1.first, p1.second, zB).setNor(nx, ny, 0f)
+            val sf0 = MeshPartBuilder.VertexInfo().setPos(p0.first, p0.second, zF).setNor(nx, ny, 0f).setUV(0f, 0f)
+            val sf1 = MeshPartBuilder.VertexInfo().setPos(p1.first, p1.second, zF).setNor(nx, ny, 0f).setUV(1f, 0f)
+            val sb0 = MeshPartBuilder.VertexInfo().setPos(p0.first, p0.second, zB).setNor(nx, ny, 0f).setUV(0f, 1f)
+            val sb1 = MeshPartBuilder.VertexInfo().setPos(p1.first, p1.second, zB).setNor(nx, ny, 0f).setUV(1f, 1f)
             part.triangle(sf0, sb0, sb1)
             part.triangle(sf0, sb1, sf1)
         }
@@ -2346,68 +3911,151 @@ class YouBlockGame(
             "фиолетовый", "purple" -> Color(0.64f, 0.34f, 0.90f, 1f)
             "розовый", "pink" -> Color(0.94f, 0.42f, 0.68f, 1f)
             "голубой", "cyan" -> Color(0.22f, 0.82f, 0.90f, 1f)
+            "небо", "sky" -> Color(0.44f, 0.70f, 0.95f, 1f)
+            "закат", "sunset" -> Color(0.94f, 0.58f, 0.37f, 1f)
+            "ночь", "night" -> Color(0.05f, 0.08f, 0.18f, 1f)
             "серый", "gray", "grey" -> Color(0.56f, 0.58f, 0.62f, 1f)
             "чёрный", "черный", "black" -> Color(0.08f, 0.08f, 0.10f, 1f)
             else -> parseColor(raw)
         }
     }
 
-    private fun spawnModelRuntime(r: SceneRender, obj: SceneObject, modelFile: FileHandle) {
+    private fun applySkySetting(r: SceneRender, modeRaw: String, colorRaw: String, imageRaw: String) {
+        val m = modeRaw.trim().lowercase()
+        val useImage = m.contains("изобр") || m.contains("картин") || m.contains("образ") ||
+            m.contains("image") || m.contains("img") || m.contains("tex") || m.contains("фото")
+        if (useImage) {
+            val clean = imageRaw.trim().trim('"', '\'').lowercase()
+            val cleanNoExt = clean.substringBeforeLast('.')
+            val tex = r.texturesByName[clean]
+                ?: r.texturesByName.entries.firstOrNull {
+                    cleanNoExt.isNotEmpty() && it.key.substringBeforeLast('.') == cleanNoExt
+                }?.value
+                ?: r.texturesByName.entries.firstOrNull {
+                    clean.isNotEmpty() && it.key.contains(clean)
+                }?.value
+            if (tex != null) {
+                r.skyTexture = tex
+                if (r.skySphereModel == null) {
+                    val mat = Material(
+                        TextureAttribute.createDiffuse(tex),
+                        IntAttribute.createCullFace(GL20.GL_NONE)
+                    )
+                    val model = ModelBuilder().createSphere(
+                        2f, 2f, 2f, 32, 24, mat,
+                        (VertexAttributes.Usage.Position or VertexAttributes.Usage.TextureCoordinates).toLong()
+                    )
+                    r.skySphereModel = model
+                    r.skySphereInstance = ModelInstance(model)
+                } else {
+                    r.skySphereInstance?.materials?.firstOrNull()?.let { mat ->
+                        mat.set(TextureAttribute.createDiffuse(tex))
+                        mat.set(IntAttribute.createCullFace(GL20.GL_NONE))
+                    }
+                }
+                return
+            }
+        }
+        r.skyTexture = null
+        val skyCol = resolveScriptColor(colorRaw) ?: Color(0.44f, 0.70f, 0.95f, 1f)
+        r.background.set(skyCol)
+    }
+
+    private fun drawSky(r: SceneRender, is3d: Boolean) {
+        val tex = r.skyTexture ?: return
+        if (is3d) {
+            val inst = r.skySphereInstance ?: return
+            val radius = (camera.far * 0.6f).coerceAtLeast(10f)
+            inst.transform.idt()
+                .translate(camera.position.x, camera.position.y, camera.position.z)
+                .scale(-radius, radius, radius)
+            Gdx.gl.glDisable(GL20.GL_DEPTH_TEST)
+            Gdx.gl.glDepthMask(false)
+            modelBatch.begin(camera)
+            modelBatch.render(inst)
+            modelBatch.end()
+            Gdx.gl.glDepthMask(true)
+        } else {
+            Gdx.gl.glDisable(GL20.GL_DEPTH_TEST)
+            Gdx.gl.glDepthMask(false)
+            batch.projectionMatrix = uiViewport.camera.combined
+            batch.begin()
+            batch.setColor(1f, 1f, 1f, 1f)
+            batch.draw(tex, 0f, 0f, worldW, worldH)
+            batch.end()
+            Gdx.gl.glDepthMask(true)
+        }
+    }
+
+    private fun spawnModelRuntime(r: SceneRender, obj: SceneObject, modelFile: FileHandle): ObjectRuntimeState? {
         val lower = modelFile.name().lowercase()
         val bb = BoundingBox()
         val dim = Vector3()
         val center = Vector3()
-        fun fit(inst: ModelInstance): Pair<Float, Vector3> {
+        fun fit(inst: ModelInstance): Triple<Float, Vector3, Vector3> {
             inst.calculateBoundingBox(bb)
             return if (bb.isValid) {
                 bb.getDimensions(dim)
                 bb.getCenter(center)
                 val maxDim = maxOf(dim.x, maxOf(dim.y, dim.z)).coerceAtLeast(0.0001f)
-                (MODEL_SIZE / maxDim * obj.scale) to Vector3(center)
+                val k = MODEL_SIZE / maxDim * obj.scale
+                val fitSize = Vector3(
+                    (dim.x * k).coerceAtLeast(1f),
+                    (dim.y * k).coerceAtLeast(1f),
+                    (dim.z * k).coerceAtLeast(1f)
+                )
+                Triple(k, Vector3(center), fitSize)
             } else {
-                obj.scale to Vector3()
+                val fallbackSize = MODEL_SIZE * obj.scale
+                Triple(obj.scale, Vector3(), Vector3(fallbackSize, fallbackSize, fallbackSize))
             }
         }
-        try {
+        return try {
             when {
                 lower.endsWith(".glb") || lower.endsWith(".gltf") -> {
                     val asset = if (lower.endsWith(".glb")) GLBLoader().load(modelFile) else GLTFLoader().load(modelFile)
                     r.sceneAssets.add(asset)
                     val pbrScene = Scene(asset.scene)
-                    val (fitK, fitCenter) = fit(pbrScene.modelInstance)
+                    val (fitK, fitCenter, fitSize) = fit(pbrScene.modelInstance)
                     val mgr = ensurePbrManager()
                     r.pbrManager = mgr
                     mgr.addScene(pbrScene)
                     val st = ObjectRuntimeState(
                         sceneObject = obj,
-                        baseWidth = MODEL_SIZE * obj.scale,
-                        baseHeight = MODEL_SIZE * obj.scale,
+                        baseWidth = fitSize.x,
+                        baseHeight = fitSize.y,
+                        baseDepth = fitSize.z,
                         pbrScene = pbrScene,
                         pbrInManager = true,
                         modelFitScale = fitK,
-                        modelCenter = fitCenter
+                        modelCenter = fitCenter,
+                        meshCollider = StaticMeshCollider.fromModelInstance(pbrScene.modelInstance)
                     )
                     st.applyTransform()
                     r.allStates.add(st)
                     r.pbrScenes.add(st to pbrScene)
+                    st
                 }
                 lower.endsWith(".g3db") || lower.endsWith(".g3dj") -> {
                     val loader = if (lower.endsWith(".g3db")) G3dModelLoader(UBJsonReader()) else G3dModelLoader(JsonReader())
                     val model = loader.loadModel(modelFile)
                     r.loadedModels.add(model)
                     val inst = ModelInstance(model)
-                    val (fitK, fitCenter) = fit(inst)
+                    val (fitK, fitCenter, fitSize) = fit(inst)
                     val st = ObjectRuntimeState(
                         sceneObject = obj,
-                        baseWidth = MODEL_SIZE * obj.scale,
-                        baseHeight = MODEL_SIZE * obj.scale,
+                        baseWidth = fitSize.x,
+                        baseHeight = fitSize.y,
+                        baseDepth = fitSize.z,
                         modelInstance = inst,
                         modelFitScale = fitK,
-                        modelCenter = fitCenter
+                        modelCenter = fitCenter,
+                        meshCollider = StaticMeshCollider.fromModelInstance(inst)
                     )
                     st.applyTransform()
                     r.allStates.add(st)
                     r.models.add(st to inst)
+                    st
                 }
                 else -> {
                     val parsed = ObjModelLoader.parse(modelFile, obj.modelDir, obj.modelTexture)
@@ -2438,20 +4086,24 @@ class YouBlockGame(
                     val inst = ModelInstance(model)
                     val st = ObjectRuntimeState(
                         sceneObject = obj,
-                        baseWidth = MODEL_SIZE * obj.scale,
-                        baseHeight = MODEL_SIZE * obj.scale,
+                        baseWidth = (dimX * k).coerceAtLeast(1f),
+                        baseHeight = (dimY * k).coerceAtLeast(1f),
+                        baseDepth = (dimZ * k).coerceAtLeast(1f),
                         modelInstance = inst,
                         modelFitScale = k,
-                        modelCenter = Vector3(cx, cy, cz)
+                        modelCenter = Vector3(cx, cy, cz),
+                        meshCollider = StaticMeshCollider.fromParsedObj(parsed)
                     )
                     st.applyTransform()
                     r.allStates.add(st)
                     r.models.add(st to inst)
+                    st
                 }
             }
         } catch (e: Exception) {
             Gdx.app?.error("YouBlock", "Runtime model spawn failed: ${obj.name}", e)
             addErrorCube(obj, r.loadedModels, r.models, r.allStates)
+            r.allStates.lastOrNull()
         }
     }
 
@@ -2459,10 +4111,15 @@ class YouBlockGame(
 
     private fun drawWorld(r: SceneRender) {
         camera.update()
+        val is3d = r.models.isNotEmpty() || r.pbrScenes.isNotEmpty() ||
+            r.scene.mode.equals("3d", ignoreCase = true)
+        drawSky(r, is3d)
         if (r.pbrScenes.isNotEmpty()) {
             r.pbrManager?.let { mgr ->
                 mgr.setCamera(camera)
                 Gdx.gl.glEnable(GL20.GL_DEPTH_TEST)
+                Gdx.gl.glDepthFunc(GL20.GL_LEQUAL)
+                Gdx.gl.glDepthMask(true)
                 mgr.update(Gdx.graphics.deltaTime)
                 mgr.render()
                 Gdx.gl.glDisable(GL20.GL_DEPTH_TEST)
@@ -2470,6 +4127,8 @@ class YouBlockGame(
         }
         if (r.models.isNotEmpty()) {
             Gdx.gl.glEnable(GL20.GL_DEPTH_TEST)
+            Gdx.gl.glDepthFunc(GL20.GL_LEQUAL)
+            Gdx.gl.glDepthMask(true)
             modelBatch.begin(camera)
             for ((state, m) in r.models) {
                 if (state.visible) modelBatch.render(m, environment)
@@ -2477,10 +4136,26 @@ class YouBlockGame(
             modelBatch.end()
             Gdx.gl.glDisable(GL20.GL_DEPTH_TEST)
         }
-        for ((state, d) in r.decals) {
-            if (state.visible && state.alpha() > 0.01f) decalBatch.add(d)
+        if (r.decals.isNotEmpty()) {
+            val is2dOnly = r.models.isEmpty() && r.pbrScenes.isEmpty()
+            if (is2dOnly) {
+                Gdx.gl.glDisable(GL20.GL_DEPTH_TEST)
+                Gdx.gl.glDepthMask(false)
+                val ordered = r.decals
+                    .filter { (st, _) -> st.visible && st.alpha() > 0.01f }
+                    .sortedWith(compareBy({ it.first.layer }, { it.first.layerOrder }))
+                for ((_, d) in ordered) {
+                    decalBatch.add(d)
+                    decalBatch.flush()
+                }
+                Gdx.gl.glDepthMask(true)
+            } else {
+                for ((state, d) in r.decals) {
+                    if (state.visible && state.alpha() > 0.01f) decalBatch.add(d)
+                }
+                decalBatch.flush()
+            }
         }
-        decalBatch.flush()
     }
 
     private fun drawDebug() {
@@ -2566,6 +4241,14 @@ class YouBlockGame(
         }
     }
 
+    private data class ObjectTextEntry(
+        val x: Float,
+        val y: Float,
+        val text: String,
+        val size: Float,
+        val fontName: String
+    )
+
     private fun drawUi(title: String) {
         val activeRender = current
         val visibleVars = if (!isLoading && activeRender != null) {
@@ -2592,12 +4275,16 @@ class YouBlockGame(
         val objectTexts = if (!isLoading && activeRender != null) {
             activeRender.scriptEngine.objects.mapNotNull { obj ->
                 val text = obj.overlayText
-                if (obj.visible && !text.isNullOrBlank()) {
-                    val proj = Vector3(obj.x, obj.y, obj.z)
+                if (obj.visible && obj.overlayTextVisible && !text.isNullOrBlank()) {
+                    val proj = if (obj.overlayTextUseCustomPos) {
+                        Vector3(obj.overlayTextX, obj.overlayTextY, 0f)
+                    } else {
+                        Vector3(obj.x, obj.y, obj.z)
+                    }
                     viewport.project(proj)
                     proj.y = Gdx.graphics.height - proj.y
                     uiViewport.unproject(proj)
-                    Triple(proj.x, proj.y, text)
+                    ObjectTextEntry(proj.x, proj.y, text, obj.overlayTextSize, obj.overlayTextFont)
                 } else {
                     null
                 }
@@ -2700,11 +4387,19 @@ class YouBlockGame(
         }
 
         // Обычный текст объекта (блок «Задать текст»)
-        font.color = ICON
-        font.data.setScale(0.9f)
-        for ((tx, ty, txt) in objectTexts) {
-            layout.setText(font, txt)
-            font.draw(batch, txt, tx - layout.width * 0.5f, ty + layout.height * 0.5f)
+        if (activeRender != null) {
+            for (t in objectTexts) {
+                val tf = getFontFor(activeRender, t.fontName)
+                val prevScaleX = tf.data.scaleX
+                val prevScaleY = tf.data.scaleY
+                val scale = (t.size / 26f).coerceIn(0.25f, 6f)
+                tf.data.setScale(scale)
+                tf.color = ICON
+                layout.setText(tf, t.text)
+                tf.draw(batch, t.text, t.x - layout.width * 0.5f, t.y + layout.height * 0.5f)
+                tf.data.setScale(prevScaleX, prevScaleY)
+                tf.color = Color.WHITE
+            }
         }
         font.data.setScale(1f)
 
@@ -2744,6 +4439,13 @@ class YouBlockGame(
         font.data.setScale(0.6f)
         if (debugOn) drawDebug()
         lastError?.let { font.draw(batch, "3D: $it", 24f, 60f) }
+        GameMenuBridge.lastAudioError?.let { msg ->
+            font.color = Color(0f, 0f, 0f, 0.85f)
+            font.draw(batch, msg, 25f, 33f)
+            font.color = Color(1f, 0.38f, 0.38f, 1f)
+            font.draw(batch, msg, 24f, 34f)
+            font.color = Color.WHITE
+        }
         font.data.setScale(1f)
         batch.end()
     }
@@ -2752,13 +4454,29 @@ class YouBlockGame(
         val cx = menuCenterX()
         val cy = menuCenterY()
         val r = MENU_R
-        val fullBottom = panelY(2) - SUB_R - 22f
-        val curBottom = cy - (cy - fullBottom) * ease(menuAnim)
-        val cBottom = curBottom + r
+        if (isMenuHorizontal()) {
+            val fullLeft = panelX(2) - SUB_R - 22f
+            val curLeft = cx - (cx - fullLeft) * ease(menuAnim)
+            val cLeft = curLeft + r
+            drawCapsuleHorizontal(cLeft + 3f, cx + 3f, cy - 6f, r + 4f, SHADOW)
+            drawCapsuleHorizontal(cLeft, cx, cy, r + 3f, RING)
+            drawCapsuleHorizontal(cLeft, cx, cy, r, PANEL)
+        } else {
+            val fullBottom = panelY(2) - SUB_R - 22f
+            val curBottom = cy - (cy - fullBottom) * ease(menuAnim)
+            val cBottom = curBottom + r
 
-        drawCapsule(cx + 3f, cy - 6f, cBottom - 6f, r + 4f, SHADOW)
-        drawCapsule(cx, cy, cBottom, r + 3f, RING)
-        drawCapsule(cx, cy, cBottom, r, PANEL)
+            drawCapsule(cx + 3f, cy - 6f, cBottom - 6f, r + 4f, SHADOW)
+            drawCapsule(cx, cy, cBottom, r + 3f, RING)
+            drawCapsule(cx, cy, cBottom, r, PANEL)
+        }
+    }
+
+    private fun drawCapsuleHorizontal(cxLeft: Float, cxRight: Float, cy: Float, r: Float, color: Color) {
+        shapes.color = color
+        shapes.circle(cxLeft, cy, r)
+        shapes.circle(cxRight, cy, r)
+        shapes.rect(cxLeft, cy - r, cxRight - cxLeft, r * 2f)
     }
 
     private fun drawCapsule(cx: Float, cyTop: Float, cyBottom: Float, r: Float, color: Color) {
@@ -2769,7 +4487,7 @@ class YouBlockGame(
     }
 
     private fun drawSubItem(i: Int, s: Float) {
-        val cx = menuCenterX()
+        val cx = panelX(i)
         val cy = panelY(i)
         val r = SUB_R * s
         val fill = if (i == 2) RED else BUTTON

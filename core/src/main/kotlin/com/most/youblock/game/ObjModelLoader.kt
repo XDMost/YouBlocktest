@@ -63,7 +63,8 @@ class ParsedObjModel(
  */
 class PreparedPixmap(
     val pixmap: Pixmap,
-    val hasAlpha: Boolean
+    val hasAlpha: Boolean,
+    val hasSemiTransparency: Boolean = false
 )
 
 /**
@@ -373,8 +374,8 @@ object ObjModelLoader {
             val src = Pixmap(file)
             val side = maxOf(src.width, src.height)
             val pixmap = if (side <= maxSide) src else scaleDown(src, side, maxSide)
-            val hasAlpha = detectTransparency(pixmap)
-            PreparedPixmap(pixmap, hasAlpha)
+            val alphaInfo = detectTransparency(pixmap)
+            PreparedPixmap(pixmap, alphaInfo.first, alphaInfo.second)
         } catch (e: Exception) {
             null
         }
@@ -423,9 +424,12 @@ object ObjModelLoader {
                     }
                     mat.set(ColorAttribute.createDiffuse(finalColor))
 
-                    if (hasAlpha || alpha < 0.99f) {
+                    if (alpha < 0.99f) {
                         mat.set(BlendingAttribute(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA, alpha))
-                        mat.set(FloatAttribute.createAlphaTest(0.05f))
+                        if (hasAlpha) mat.set(FloatAttribute.createAlphaTest(0.05f))
+                    } else if (hasAlpha) {
+                        // Вырез по альфе (листва/сетка): сохраняем запись в буфер глубины без артефактов сортировки
+                        mat.set(FloatAttribute.createAlphaTest(0.45f))
                     }
                 } else {
                     val diffuse = parsedMtl?.diffuse ?: Color(0.88f, 0.88f, 0.88f, 1f)
@@ -654,26 +658,33 @@ object ObjModelLoader {
         return dst
     }
 
-    /** Быстрая выборочная проверка альфа-канала, чтобы не включать blending для непрозрачных текстур. */
-    private fun detectTransparency(pixmap: Pixmap): Boolean {
+    /** Быстрая выборочная проверка альфа-канала: (есть ли вырез/прозрачность, есть ли реальная полупрозрачность). */
+    private fun detectTransparency(pixmap: Pixmap): Pair<Boolean, Boolean> {
         val fmt = pixmap.format
         if (fmt != Pixmap.Format.RGBA8888 && fmt != Pixmap.Format.RGBA4444 && fmt != Pixmap.Format.LuminanceAlpha) {
-            return false
+            return false to false
         }
         val w = pixmap.width
         val h = pixmap.height
         val stepX = maxOf(1, w / 32)
         val stepY = maxOf(1, h / 32)
+        var cutoutCount = 0
+        var semiCount = 0
         var y = 0
         while (y < h) {
             var x = 0
             while (x < w) {
-                val pixel = pixmap.getPixel(x, y)
-                if ((pixel and 0xFF) < 250) return true
+                val a = pixmap.getPixel(x, y) and 0xFF
+                if (a < 240) {
+                    if (a <= 15) cutoutCount++ else semiCount++
+                    if (cutoutCount >= 2 && semiCount >= 2) return true to true
+                }
                 x += stepX
             }
             y += stepY
         }
-        return false
+        val hasSemi = semiCount >= 2
+        val hasAlpha = hasSemi || cutoutCount >= 2
+        return hasAlpha to hasSemi
     }
 }

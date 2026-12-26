@@ -468,6 +468,22 @@ fun CategorySymbolIcon(
                 drawLine(color, Offset(w * 0.34f, h * 0.66f), Offset(w * 0.50f, h * 0.84f), stroke, StrokeCap.Round)
                 drawLine(color, Offset(w * 0.66f, h * 0.66f), Offset(w * 0.50f, h * 0.84f), stroke, StrokeCap.Round)
             }
+            BrickCategory.LIGHT -> {
+                // Лампочка с лучами света
+                drawCircle(
+                    color = color,
+                    radius = minOf(w, h) * 0.22f,
+                    center = Offset(w * 0.50f, h * 0.42f),
+                    style = Stroke(width = stroke)
+                )
+                drawLine(color, Offset(w * 0.38f, h * 0.72f), Offset(w * 0.62f, h * 0.72f), stroke, StrokeCap.Round)
+                drawLine(color, Offset(w * 0.42f, h * 0.84f), Offset(w * 0.58f, h * 0.84f), stroke, StrokeCap.Round)
+                drawLine(color, Offset(w * 0.50f, h * 0.08f), Offset(w * 0.50f, h * 0.15f), stroke, StrokeCap.Round)
+                drawLine(color, Offset(w * 0.14f, h * 0.42f), Offset(w * 0.22f, h * 0.42f), stroke, StrokeCap.Round)
+                drawLine(color, Offset(w * 0.78f, h * 0.42f), Offset(w * 0.86f, h * 0.42f), stroke, StrokeCap.Round)
+                drawLine(color, Offset(w * 0.23f, h * 0.17f), Offset(w * 0.30f, h * 0.24f), stroke, StrokeCap.Round)
+                drawLine(color, Offset(w * 0.77f, h * 0.17f), Offset(w * 0.70f, h * 0.24f), stroke, StrokeCap.Round)
+            }
         }
     }
 }

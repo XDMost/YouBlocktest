@@ -2,6 +2,7 @@ package com.most.youblock.player
 
 import android.content.pm.ActivityInfo
 import android.graphics.drawable.ColorDrawable
+import android.media.AudioManager
 import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
@@ -29,6 +30,7 @@ class StandaloneGameActivity : AndroidApplication() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         overridePendingTransition(0, 0)
+        volumeControlStream = AudioManager.STREAM_MUSIC
 
         val isVertical = readBundledIsVertical()
         forcedOrientation = if (isVertical) {
@@ -39,6 +41,11 @@ class StandaloneGameActivity : AndroidApplication() {
         applyForcedOrientation()
 
         val config = AndroidApplicationConfiguration().apply {
+            r = 8
+            g = 8
+            b = 8
+            a = 0
+            depth = 24
             useAccelerometer = false
             useCompass = false
             useImmersiveMode = true
