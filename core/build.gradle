@@ -7,8 +7,16 @@ java {
     targetCompatibility = JavaVersion.VERSION_17
 }
 
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
+}
+
 dependencies {
     // Ядро libGDX: общее для Android и ПК
     api libs.libgdx.core
     api libs.libgdx.freetype
+    // Поддержка .glb / .gltf с PBR и IBL
+    api libs.gdx.gltf
 }

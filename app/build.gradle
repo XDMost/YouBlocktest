@@ -9,6 +9,8 @@ android {
         main {
             // Нативные .so для libGDX копируются сюда задачей copyAndroidNatives
             jniLibs.srcDirs = ['libs']
+            // Лёгкий шаблон плеера (без редактора и Compose) копируется сюда задачей copyPlayerTemplate
+            assets.srcDirs += ['build/generated/playerAssets']
         }
     }
 
@@ -16,22 +18,32 @@ android {
     compileSdk 36
 
     signingConfigs {
-        release {
-            storeFile file('keystore/youblock.p12')
-            storePassword 'youblock-test-2026'
-            keyAlias 'youblock'
-            keyPassword 'youblock-test-2026'
-            storeType 'pkcs12'
+        debugConfig {
+            storeFile file("${rootDir}/debug.keystore")
+            storePassword 'android'
+            keyAlias 'androiddebugkey'
+            keyPassword 'android'
+        }
+        if (file('keystore/youblock.p12').exists()) {
+            release {
+                storeFile file('keystore/youblock.p12')
+                storePassword 'youblock-test-2026'
+                keyAlias 'youblock'
+                keyPassword 'youblock-test-2026'
+                storeType 'pkcs12'
+            }
         }
     }
 
     buildTypes {
         release {
-            signingConfig signingConfigs.release
+            if (file('keystore/youblock.p12').exists()) {
+                signingConfig signingConfigs.release
+            }
             minifyEnabled false
         }
         debug {
-            signingConfig signingConfigs.release
+            signingConfig signingConfigs.debugConfig
         }
     }
 
@@ -84,6 +96,9 @@ dependencies {
     // Coil для загрузки изображений в Compose
     implementation("io.coil-kt:coil-compose:2.7.0")
 
+    // Подпись экспортируемых APK (схемы v1 и v2)
+    implementation libs.apksig
+
     // Debug
     debugImplementation libs.androidx.ui.tooling
     debugImplementation libs.androidx.ui.test.manifest
@@ -106,6 +121,8 @@ dependencies {
 }
 
 task copyAndroidNatives() {
+    inputs.files configurations.natives
+    outputs.dir file("libs")
     doFirst {
         def abis = ["armeabi-v7a", "arm64-v8a", "x86", "x86_64"]
         abis.each { file("libs/$it").mkdirs() }
@@ -124,5 +141,17 @@ task copyAndroidNatives() {
 
 tasks.matching { it.name.contains("merge") && it.name.contains("JniLibFolders") }.all {
     it.dependsOn 'copyAndroidNatives'
+}
+
+// ---------- Шаблон автономного плеера для экспорта в APK ----------
+tasks.register('copyPlayerTemplate', Copy) {
+    dependsOn ':player:assembleRelease'
+    from project(':player').layout.buildDirectory.file('outputs/apk/release/player-release-unsigned.apk')
+    into layout.buildDirectory.dir('generated/playerAssets')
+    rename { 'player_template.apk' }
+}
+
+tasks.matching { it.name.contains('merge') && it.name.contains('Assets') }.all {
+    it.dependsOn 'copyPlayerTemplate'
 }
 

@@ -1,6 +1,7 @@
 [versions]
 media3 = "1.4.1"
 gdx = "1.13.1"
+gdxGltf = "2.3.0"
 agp = "8.13.0"
 kotlin = "2.1.0"
 coreKtx = "1.17.0"
@@ -21,6 +22,8 @@ androidx-media3-exoplayer = { group = "androidx.media3", name = "media3-exoplaye
 androidx-media3-ui = { group = "androidx.media3", name = "media3-ui", version.ref = "media3" }
 libgdx-backend-lwjgl3 = { group = "com.badlogicgames.gdx", name = "gdx-backend-lwjgl3", version.ref = "gdx" }
 libgdx-core = { group = "com.badlogicgames.gdx", name = "gdx", version.ref = "gdx" }
+gdx-gltf = { group = "com.github.mgsx-dev.gdx-gltf", name = "gltf", version.ref = "gdxGltf" }
+apksig = { group = "com.android.tools.build", name = "apksig", version.ref = "agp" }
 libgdx-backend-android = { group = "com.badlogicgames.gdx", name = "gdx-backend-android", version.ref = "gdx" }
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
 androidx-lifecycle-runtime-ktx = { group = "androidx.lifecycle", name = "lifecycle-runtime-ktx", version.ref = "lifecycleRuntimeKtx" }

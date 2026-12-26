@@ -49,7 +49,9 @@ fun MainMenu(
     isLoading: Boolean,
     onOpenProjects: () -> Unit,
     onCreateNewProject: () -> Unit,
-    onOpenProject: (ProjectData) -> Unit
+    onOpenProject: (ProjectData) -> Unit,
+    onOpenSettings: () -> Unit = {},
+    onOpenPrivacyPolicy: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
@@ -118,9 +120,18 @@ fun MainMenu(
                                     ) {
                                         val iconExists = remember(project.iconUri) { project.iconUri?.let { File(it).exists() } == true }
                                         if (iconExists) {
+                                            val iconFile = remember(project.iconUri) { File(project.iconUri!!) }
+                                            val cacheKey = remember(project.iconUri, iconFile.lastModified()) {
+                                                "${iconFile.absolutePath}_${iconFile.lastModified()}"
+                                            }
                                             Image(
                                                 painter = rememberAsyncImagePainter(
-                                                    model = ImageRequest.Builder(context).data(File(project.iconUri!!)).crossfade(true).build()
+                                                    model = ImageRequest.Builder(context)
+                                                        .data(iconFile)
+                                                        .memoryCacheKey(cacheKey)
+                                                        .diskCacheKey(cacheKey)
+                                                        .crossfade(true)
+                                                        .build()
                                                 ),
                                                 contentDescription = "Icon",
                                                 modifier = Modifier.fillMaxSize(),
@@ -214,7 +225,7 @@ fun MainMenu(
                     modifier = Modifier.clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
-                    ) { Toast.makeText(context, "Settings", Toast.LENGTH_SHORT).show() }
+                    ) { onOpenSettings() }
                 )
                 Spacer(modifier = Modifier.height(24.dp))
                 Text(
@@ -227,6 +238,19 @@ fun MainMenu(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
                     ) { Toast.makeText(context, "Telegram", Toast.LENGTH_SHORT).show() }
+                )
+                Spacer(modifier = Modifier.height(24.dp))
+                Text(
+                    text = LanguageManager.get("privacy_policy_menu"),
+                    color = textPrimary,
+                    fontSize = 16.sp,
+                    fontFamily = titleFont,
+                    maxLines = 2,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { onOpenPrivacyPolicy() }
                 )
             }
         }
@@ -328,7 +352,7 @@ fun MainMenu(
                     modifier = Modifier.clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
-                    ) { Toast.makeText(context, "Settings", Toast.LENGTH_SHORT).show() }
+                    ) { onOpenSettings() }
                 )
                 Text(
                     LanguageManager.get("telegram"), color = textPrimary, fontSize = 22.sp,
@@ -337,6 +361,14 @@ fun MainMenu(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
                     ) { Toast.makeText(context, "Telegram", Toast.LENGTH_SHORT).show() }
+                )
+                Text(
+                    LanguageManager.get("privacy_policy_menu"), color = textPrimary, fontSize = 22.sp,
+                    fontFamily = titleFont,
+                    modifier = Modifier.clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { onOpenPrivacyPolicy() }
                 )
             }
         }
@@ -359,9 +391,18 @@ fun ProjectCarouselItem(project: ProjectData, context: android.content.Context, 
             modifier = Modifier.size(120.dp).clip(ProjectCardShape).background(Color(0xFF383838)).border(1.dp, Color(0xFF4A4A4A), ProjectCardShape)
         ) {
             if (iconExists) {
+                val iconFile = remember(project.iconUri) { File(project.iconUri!!) }
+                val cacheKey = remember(project.iconUri, iconFile.lastModified()) {
+                    "${iconFile.absolutePath}_${iconFile.lastModified()}"
+                }
                 Image(
                     painter = rememberAsyncImagePainter(
-                        model = ImageRequest.Builder(context).data(File(project.iconUri!!)).crossfade(true).build()
+                        model = ImageRequest.Builder(context)
+                            .data(iconFile)
+                            .memoryCacheKey(cacheKey)
+                            .diskCacheKey(cacheKey)
+                            .crossfade(true)
+                            .build()
                     ),
                     contentDescription = "Icon",
                     modifier = Modifier.fillMaxSize(),

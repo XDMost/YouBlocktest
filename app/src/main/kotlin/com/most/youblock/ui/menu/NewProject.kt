@@ -55,7 +55,8 @@ private fun transliterate(input: String): String {
 fun NewProjectDialog(
     onDismiss: () -> Unit,
     onCreate: (ProjectData, Uri?) -> Unit,
-    isNameTaken: (String) -> Boolean = { false }
+    isNameTaken: (String) -> Boolean = { false },
+    autofillEnabled: Boolean = true
 ) {
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -72,8 +73,8 @@ fun NewProjectDialog(
     val borderColor = Color(0xFF4A4A4A)
 
     var projectName by remember { mutableStateOf("") }
-    var packageName by remember { mutableStateOf("com.example.myapp") }
-    var isPackageManuallyEdited by remember { mutableStateOf(false) }
+    var packageName by remember { mutableStateOf(if (autofillEnabled) "com.example.myapp" else "") }
+    var isPackageManuallyEdited by remember { mutableStateOf(!autofillEnabled) }
     var isVertical by remember { mutableStateOf(true) }
     var selectedImageUri by remember { mutableStateOf<Uri?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -107,7 +108,7 @@ fun NewProjectDialog(
                             onNameChange = { newName ->
                                 projectName = newName
                                 errorMessage = null
-                                if (!isPackageManuallyEdited) {
+                                if (autofillEnabled && !isPackageManuallyEdited) {
                                     val translit = transliterate(newName)
                                     packageName = if (translit.isEmpty()) "com.example.myapp" else "com.example.$translit"
                                 }
@@ -127,7 +128,7 @@ fun NewProjectDialog(
                             onNameChange = { newName ->
                                 projectName = newName
                                 errorMessage = null
-                                if (!isPackageManuallyEdited) {
+                                if (autofillEnabled && !isPackageManuallyEdited) {
                                     val translit = transliterate(newName)
                                     packageName = if (translit.isEmpty()) "com.example.myapp" else "com.example.$translit"
                                 }

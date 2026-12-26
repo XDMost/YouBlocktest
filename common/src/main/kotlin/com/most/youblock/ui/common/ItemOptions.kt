@@ -1,6 +1,10 @@
 package com.most.youblock
 
 import com.most.youblock.common.R
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -15,11 +19,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.io.File
 
 private val PackageRegex = Regex("^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+$")
 
@@ -145,24 +151,93 @@ fun ProjectOptionsDialog(
     project: ProjectData,
     isNameTaken: (String) -> Boolean = { false },
     onDismiss: () -> Unit,
-    onSave: (name: String, pocketName: String, isVertical: Boolean) -> Unit
+    onSave: (name: String, pocketName: String, isVertical: Boolean, newIconUri: Uri?, removeIcon: Boolean) -> Unit,
+    onExportYb: ((name: String, pocketName: String, isVertical: Boolean, newIconUri: Uri?, removeIcon: Boolean) -> Unit)? = null,
+    onExportApk: ((name: String, pocketName: String, isVertical: Boolean, newIconUri: Uri?, removeIcon: Boolean) -> Unit)? = null
 ) {
     var name by remember { mutableStateOf(project.name) }
     val nameTaken = name.trim().isNotEmpty() && isNameTaken(name.trim())
     var pocket by remember { mutableStateOf(project.pocketName) }
     var vertical by remember { mutableStateOf(project.isVertical) }
+    var pickedIconUri by remember { mutableStateOf<Uri?>(null) }
+    var removeIcon by remember { mutableStateOf(false) }
+
+    val existingIconFile = remember(project.iconUri) {
+        project.iconUri?.let { path -> File(path).takeIf { it.exists() && it.length() > 0L } }
+    }
+    val previewUri: Uri? = when {
+        pickedIconUri != null -> pickedIconUri
+        removeIcon -> null
+        existingIconFile != null -> Uri.fromFile(existingIconFile)
+        else -> null
+    }
+    val hasIcon = previewUri != null
+
+    val iconPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            pickedIconUri = uri
+            removeIcon = false
+        }
+    }
 
     val pocketValid = PackageRegex.matches(pocket.trim())
     val canSave = name.isNotBlank() && !nameTaken && pocketValid
     val danger = Color(0xFFE07A7A)
+    val cardBg = Color(0xFF383838)
+    val borderColor = Color(0xFF4A4A4A)
     val buttonFont = FontFamily(Font(R.font.aminahs_bold, FontWeight.Normal))
 
     OptionsDialog(
         title = LanguageManager.get("options_title"),
         canSave = canSave,
         onDismiss = onDismiss,
-        onSave = { onSave(name.trim(), pocket.trim(), vertical) }
+        onSave = { onSave(name.trim(), pocket.trim(), vertical, pickedIconUri, removeIcon) }
     ) {
+        OptionLabel(LanguageManager.get("icon_label"))
+        Spacer(modifier = Modifier.height(6.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            ImagePickerBlock(
+                uri = previewUri,
+                cardBg = cardBg,
+                borderColor = borderColor,
+                defaultPainter = painterResource(id = R.drawable.deficon)
+            ) {
+                iconPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            }
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                OptionChip(
+                    text = LanguageManager.get("pick_icon"),
+                    selected = false,
+                    onClick = {
+                        iconPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                )
+                if (hasIcon) {
+                    OptionChip(
+                        text = LanguageManager.get("action_remove_icon"),
+                        selected = false,
+                        onClick = {
+                            pickedIconUri = null
+                            removeIcon = true
+                        },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
         OptionLabel(LanguageManager.get("name_label"))
         OptionField(value = name, onValueChange = { name = it }, isError = nameTaken)
         if (nameTaken) {
@@ -203,6 +278,38 @@ fun ProjectOptionsDialog(
                 onClick = { vertical = false },
                 modifier = Modifier.weight(1f)
             )
+        }
+
+        if (onExportYb != null || onExportApk != null) {
+            Spacer(modifier = Modifier.height(16.dp))
+            OptionLabel(LanguageManager.get("export_label"))
+            Spacer(modifier = Modifier.height(6.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (onExportYb != null) {
+                    OptionChip(
+                        text = LanguageManager.get("export_yb"),
+                        selected = false,
+                        enabled = true,
+                        onClick = {
+                            val safeName = name.trim().ifEmpty { project.name }
+                            val safePocket = pocket.trim().ifEmpty { project.pocketName }
+                            onExportYb(safeName, safePocket, vertical, pickedIconUri, removeIcon)
+                        },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    )
+                }
+                if (onExportApk != null) {
+                    OptionChip(
+                        text = LanguageManager.get("export_apk"),
+                        selected = false,
+                        enabled = canSave,
+                        onClick = {
+                            onExportApk(name.trim(), pocket.trim(), vertical, pickedIconUri, removeIcon)
+                        },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    )
+                }
+            }
         }
     }
 }

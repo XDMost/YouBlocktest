@@ -41,7 +41,9 @@ import java.util.UUID
 fun NewSceneDialog(
     onDismiss: () -> Unit,
     onCreate: (SceneData, Uri?, String) -> Unit,
-    isNameTaken: (String) -> Boolean = { false }
+    isNameTaken: (String) -> Boolean = { false },
+    autofillEnabled: Boolean = true,
+    suggestedName: String = ""
 ) {
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -57,7 +59,7 @@ fun NewSceneDialog(
     val accentGreen = Color(0xFF2E7D32)
     val borderColor = Color(0xFF4A4A4A)
 
-    var sceneName by remember { mutableStateOf("") }
+    var sceneName by remember { mutableStateOf(if (autofillEnabled) suggestedName else "") }
     var sceneNote by remember { mutableStateOf("") }
     var is3D by remember { mutableStateOf(false) }
     var selectedImageUri by remember { mutableStateOf<Uri?>(null) }

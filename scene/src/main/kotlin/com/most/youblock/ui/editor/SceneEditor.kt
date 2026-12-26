@@ -58,11 +58,13 @@ fun SceneEditor(
     project: ProjectData,
     scene: SceneData,
     onBack: () -> Unit,
-    onPlay: () -> Unit = {}
+    onPlay: () -> Unit = {},
+    onOpenVisualEditor: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    // Редактор сцен всегда вертикальный
+    val isLandscape = false
 
     val titleFont = FontFamily(Font(R.font.russo_one, FontWeight.Normal))
     val buttonFont = FontFamily(Font(R.font.aminahs_bold, FontWeight.Normal))
@@ -90,10 +92,16 @@ fun SceneEditor(
     var modelChoiceOpen by remember { mutableStateOf(false) }
     var pendingModelObject by remember { mutableStateOf(false) }
     var replaceTarget by remember { mutableStateOf<SceneAsset?>(null) }
+    var editingObject by remember { mutableStateOf<SceneAsset?>(null) }
+    var editingStandaloneScript by remember { mutableStateOf<SceneAsset?>(null) }
+    var showVisualEditor by remember { mutableStateOf(false) }
+    var showNewScriptDialog by remember { mutableStateOf(false) }
+    var standaloneScripts by remember { mutableStateOf<List<ObjectScriptSummary>>(emptyList()) }
 
     val sceneDir = remember(project.id, scene.id) { ProjectManager.getSceneDir(project.id, scene.id) }
     val assetType: String? = when (activeTab) {
         "objects" -> SceneAssetManager.TYPE_OBJECTS
+        "scripts" -> SceneAssetManager.TYPE_SCRIPTS
         "sprites" -> SceneAssetManager.TYPE_SPRITES
         "fonts" -> SceneAssetManager.TYPE_FONTS
         "sounds" -> SceneAssetManager.TYPE_SOUNDS
@@ -102,7 +110,7 @@ fun SceneEditor(
         else -> null
     }
 
-    BackHandler { onBack() }
+    BackHandler(enabled = editingObject == null && editingStandaloneScript == null && !showVisualEditor) { onBack() }
 
     val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) pendingImage = uri
@@ -131,15 +139,66 @@ fun SceneEditor(
             }
         }
     }
+    // ---------- Замена файлов модели, которую нельзя удалить ----------
+    val pickReplace = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+        val t = replaceTarget
+        replaceTarget = null
+        val dir = sceneDir
+        if (uris.isNotEmpty() && t != null && dir != null) {
+            scope.launch {
+                val ok = withContext(Dispatchers.IO) { SceneAssetManager.replaceModelFiles(context, dir, t.id, uris) }
+                if (ok) refreshTick++
+                Toast.makeText(context, LanguageManager.get(if (ok) "options_saved" else "error_action"), Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     LaunchedEffect(activeTab, refreshTick) {
         assets = emptyList()
         val dir = sceneDir
         val type = assetType
-        assets = if (dir != null && type != null) {
-            withContext(Dispatchers.IO) { SceneAssetManager.load(dir, type) }
+        if (dir != null && activeTab == "scripts") {
+            val isEn = AppSettings.getLanguage(context) == AppSettings.LANG_EN
+            standaloneScripts = withContext(Dispatchers.IO) {
+                fun triggerLabel(def: BrickTypeDef, params: Map<String, String>): String = when (def.typeId) {
+                    "when_started" -> if (isEn) "On start" else "Старт"
+                    "when_tapped", "when_object_tapped" -> {
+                        val t = params["target"]?.trim().orEmpty()
+                        if (t.isNotEmpty()) {
+                            if (isEn) "Tap: $t" else "Тап: $t"
+                        } else {
+                            if (isEn) "Tap object" else "Тап по объ."
+                        }
+                    }
+                    "when_broadcast" -> if (isEn) "Message" else "Сообщение"
+                    "when_condition" -> if (isEn) "Condition" else "Условие"
+                    "when_collides" -> if (isEn) "Collision" else "Столкн."
+                    else -> def.template(isEn)
+                }
+
+                val scriptFiles = SceneAssetManager.load(dir, SceneAssetManager.TYPE_SCRIPTS)
+                scriptFiles.map { sf ->
+                    val sfDir = SceneAssetManager.getAssetDir(dir, SceneAssetManager.TYPE_SCRIPTS, sf.id)
+                    val blocks = if (sfDir != null) ScriptStorage.load(sfDir) else emptyList()
+                    val triggers = blocks.mapNotNull { b ->
+                        val def = b.def
+                        if (def != null && def.shape == BrickShape.HAT) triggerLabel(def, b.params) else null
+                    }.distinct()
+                    ObjectScriptSummary(
+                        asset = sf,
+                        brickCount = blocks.size,
+                        lookCount = 0,
+                        triggers = triggers,
+                        isStandalone = true
+                    )
+                }
+            }
         } else {
-            emptyList()
+            assets = if (dir != null && type != null) {
+                withContext(Dispatchers.IO) { SceneAssetManager.load(dir, type) }
+            } else {
+                emptyList()
+            }
         }
     }
 
@@ -154,7 +213,9 @@ fun SceneEditor(
     )
 
     val onPlus: () -> Unit = {
-        if (assetType != null && sceneDir != null) {
+        if (activeTab == "scripts") {
+            showNewScriptDialog = true
+        } else if (assetType != null && sceneDir != null) {
             when (assetType) {
                 SceneAssetManager.TYPE_FONTS -> pickFont.launch("*/*")
                 SceneAssetManager.TYPE_SOUNDS -> pickSound.launch("audio/*")
@@ -205,7 +266,28 @@ fun SceneEditor(
                     }
                 }
                 ItemAction.RENAME -> assetToRename = asset
-                ItemAction.DELETE -> assetToDelete = asset
+                ItemAction.DELETE -> {
+                    val usedBy = if (type == SceneAssetManager.TYPE_MODELS) {
+                        SceneAssetManager.objectsUsingModel(dir, asset.id)
+                    } else {
+                        emptyList()
+                    }
+                    if (!AppSettings.isConfirmDeleteEnabled(context) && usedBy.isEmpty()) {
+                        scope.launch {
+                            val ok = withContext(Dispatchers.IO) {
+                                SceneAssetManager.delete(dir, type, asset.id)
+                            }
+                            if (ok) refreshTick++
+                            Toast.makeText(
+                                context,
+                                LanguageManager.get(if (ok) "item_deleted" else "error_action"),
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    } else {
+                        assetToDelete = asset
+                    }
+                }
                 ItemAction.OPTIONS -> Toast.makeText(context, LanguageManager.get("options_soon"), Toast.LENGTH_SHORT).show()
                 ItemAction.TEXTURE -> textureTarget = asset
                 ItemAction.PICK_SPRITE -> spriteTarget = asset
@@ -221,6 +303,34 @@ fun SceneEditor(
     }
 
     // ---------- Диалоги ----------
+
+    if (showNewScriptDialog) {
+        val dir = sceneDir
+        val isEn = AppSettings.getLanguage(context) == AppSettings.LANG_EN
+        val defaultName = if (isEn) "Script ${standaloneScripts.size + 1}" else "Скрипт ${standaloneScripts.size + 1}"
+        NameInputDialog(
+            title = LanguageManager.get("new_script_title"),
+            initialName = defaultName,
+            isTaken = { n -> dir != null && SceneAssetManager.isNameTaken(dir, SceneAssetManager.TYPE_SCRIPTS, n) },
+            onDismiss = { showNewScriptDialog = false },
+            onConfirm = { name ->
+                showNewScriptDialog = false
+                if (dir != null) {
+                    scope.launch {
+                        val created = withContext(Dispatchers.IO) {
+                            SceneAssetManager.addScript(dir, name)
+                        }
+                        if (created != null) {
+                            refreshTick++
+                            editingStandaloneScript = created
+                        } else {
+                            Toast.makeText(context, LanguageManager.get("error_action"), Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            }
+        )
+    }
 
     pendingImage?.let { uri ->
         val dir = sceneDir
@@ -366,19 +476,6 @@ fun SceneEditor(
     }
 
     // ---------- Импорт модели из выбранных файлов (obj, mtl, текстуры) ----------
-    // ---------- Замена файлов модели, которую нельзя удалить ----------
-    val pickReplace = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
-        val t = replaceTarget
-        replaceTarget = null
-        val dir = sceneDir
-        if (uris.isNotEmpty() && t != null && dir != null) {
-            scope.launch {
-                val ok = withContext(Dispatchers.IO) { SceneAssetManager.replaceModelFiles(context, dir, t.id, uris) }
-                if (ok) refreshTick++
-                Toast.makeText(context, LanguageManager.get(if (ok) "options_saved" else "error_action"), Toast.LENGTH_SHORT).show()
-            }
-        }
-    }
 
     if (pendingModels.isNotEmpty()) {
         val uris = pendingModels
@@ -619,6 +716,14 @@ fun SceneEditor(
         Box(modifier = modifier, contentAlignment = Alignment.Center) {
             val currentTabTitle = tabs.find { it.first == activeTab }?.second ?: ""
             when {
+                activeTab == "scripts" -> {
+                    SceneScriptsTab(
+                        standaloneScripts = standaloneScripts,
+                        onSelectScriptFile = { sf -> editingStandaloneScript = sf },
+                        onScriptFileAction = { sf, action -> onAssetAction(sf, action) },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
                 assetType == null -> {
                     Text(
                         text = "Содержимое вкладки:\n$currentTabTitle",
@@ -653,7 +758,12 @@ fun SceneEditor(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         items(assets, key = { it.id }) { asset ->
-                            ModelRow(name = asset.name, extra = textureActionFor(asset), onAction = { action -> onAssetAction(asset, action) })
+                            ModelRow(
+                                name = asset.name,
+                                extra = textureActionFor(asset),
+                                onAction = { action -> onAssetAction(asset, action) },
+                                onClick = { editingObject = asset }
+                            )
                         }
                     }
                 }
@@ -721,6 +831,13 @@ fun SceneEditor(
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(cardBg)
                                     .border(1.dp, borderColor, RoundedCornerShape(12.dp))
+                                    .let { base ->
+                                        if (assetType == SceneAssetManager.TYPE_OBJECTS) {
+                                            base.clickable { editingObject = asset }
+                                        } else {
+                                            base
+                                        }
+                                    }
                             ) {
                                 Column(
                                     modifier = Modifier.fillMaxSize().padding(8.dp),
@@ -729,7 +846,11 @@ fun SceneEditor(
                                     if (path != null) {
                                         Image(
                                             painter = rememberAsyncImagePainter(
-                                                model = ImageRequest.Builder(context).data(File(path)).crossfade(true).build()
+                                                model = ImageRequest.Builder(context)
+                                                    .data(File(path))
+                                                    .memoryCacheKey("$path|${File(path).lastModified()}|$refreshTick")
+                                                    .crossfade(true)
+                                                    .build()
                                             ),
                                             contentDescription = "Asset",
                                             modifier = Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(8.dp)),
@@ -774,7 +895,59 @@ fun SceneEditor(
 
     // ---------- Разметка ----------
 
-    if (isLandscape) {
+    val currentEditingObject = editingObject
+    val currentStandaloneScript = editingStandaloneScript
+    val openVisualEditor: () -> Unit = {
+        val launcher = onOpenVisualEditor
+        if (launcher != null) launcher() else showVisualEditor = true
+    }
+
+    if (showVisualEditor) {
+        VisualSceneEditor(
+            sceneDir = sceneDir,
+            sceneName = scene.name,
+            is3d = sceneMode == "3d",
+            isVertical = true,
+            onBack = {
+                showVisualEditor = false
+                refreshTick++
+            }
+        )
+    } else if (currentStandaloneScript != null) {
+        val projectScenes = remember(project.id) {
+            ProjectManager.loadScenes(context, project.id).map { it.name }
+        }
+        ObjectScriptsEditor(
+            sceneDir = sceneDir,
+            asset = currentStandaloneScript,
+            is3d = sceneMode == "3d",
+            projectScenes = projectScenes,
+            isStandaloneScript = true,
+            onOpenSceneEditor = openVisualEditor,
+            onBack = {
+                editingStandaloneScript = null
+                refreshTick++
+            },
+            onPlay = onPlay
+        )
+    } else if (currentEditingObject != null) {
+        val projectScenes = remember(project.id) {
+            ProjectManager.loadScenes(context, project.id).map { it.name }
+        }
+        ObjectScriptsEditor(
+            sceneDir = sceneDir,
+            asset = currentEditingObject,
+            is3d = sceneMode == "3d",
+            projectScenes = projectScenes,
+            isStandaloneScript = false,
+            onOpenSceneEditor = openVisualEditor,
+            onBack = {
+                editingObject = null
+                refreshTick++
+            },
+            onPlay = onPlay
+        )
+    } else if (isLandscape) {
         Column(modifier = Modifier.fillMaxSize().background(bgColor)) {
             header()
 
@@ -802,7 +975,12 @@ fun SceneEditor(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     plusButton(onPlus)
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
+                    EyeCanvasButton(
+                        onClick = openVisualEditor,
+                        contentDescription = LanguageManager.get("scene_editor_title")
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
                     playButton()
                 }
             }
@@ -835,6 +1013,11 @@ fun SceneEditor(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 plusButton(onPlus)
+                Spacer(modifier = Modifier.width(16.dp))
+                EyeCanvasButton(
+                    onClick = openVisualEditor,
+                    contentDescription = LanguageManager.get("scene_editor_title")
+                )
                 Spacer(modifier = Modifier.width(16.dp))
                 playButton()
             }

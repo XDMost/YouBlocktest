@@ -11,9 +11,10 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        maven("https://jitpack.io")
     }
 }
 
 rootProject.name = "YouBlock"
 
-include(":app", ":common", ":scene", ":core")
+include(":app", ":common", ":scene", ":core", ":player")

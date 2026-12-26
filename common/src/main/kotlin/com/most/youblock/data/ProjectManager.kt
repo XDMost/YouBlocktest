@@ -281,6 +281,37 @@ object ProjectManager {
         }
     }
 
+    fun updateProjectIcon(context: Context, projectId: String, sourceImageUri: Uri): Boolean {
+        val dir = findProjectDir(projectId) ?: return false
+        return try {
+            val target = File(dir, ICON_FILE)
+            val tmp = File(dir, ICON_FILE + TMP_SUFFIX)
+            val input = context.contentResolver.openInputStream(sourceImageUri) ?: return false
+            input.use { source -> FileOutputStream(tmp).use { source.copyTo(it) } }
+            if (tmp.length() <= 0L) {
+                tmp.delete()
+                return false
+            }
+            if (!tmp.renameTo(target)) {
+                target.delete()
+                if (!tmp.renameTo(target)) {
+                    tmp.delete()
+                    return false
+                }
+            }
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "Error updating project icon", e)
+            false
+        }
+    }
+
+    fun removeProjectIcon(projectId: String): Boolean {
+        val dir = findProjectDir(projectId) ?: return false
+        val icon = File(dir, ICON_FILE)
+        return !icon.exists() || icon.delete()
+    }
+
     fun deleteProject(context: Context, projectId: String): Boolean {
         val dir = findProjectDir(projectId) ?: return false
         return deleteDirSafely(dir, getRootDir())
@@ -302,6 +333,50 @@ object ProjectManager {
             Log.e(TAG, "Error copying project", e)
             deleteDirSafely(dst, root)
             false
+        }
+    }
+
+    fun getProjectDir(projectId: String): File? = findProjectDir(projectId)
+
+    fun uniqueProjectName(base: String): String = uniqueName(base) { isProjectNameTaken(it) }
+
+    fun importProjectDir(sourceProjectDir: File): ProjectData? {
+        val meta = readMeta(sourceProjectDir, PROJECT_META) ?: return null
+        val rawName = meta.optString("name", sourceProjectDir.name).trim().ifEmpty { "Imported" }
+        val finalName = uniqueProjectName(rawName)
+        val root = getRootDir()
+        val dst = uniqueDir(root, finalName)
+        return try {
+            sourceProjectDir.copyRecursively(dst, overwrite = false)
+            val newId = UUID.randomUUID().toString()
+            val createdAt = System.currentTimeMillis()
+            val pocketName = meta.optString("pocketName", "com.example.myapp")
+                .trim()
+                .ifEmpty { "com.example.myapp" }
+            val isVertical = meta.optBoolean("isVertical", true)
+            val updated = JSONObject(meta.toString()).apply {
+                put("id", newId)
+                put("name", finalName)
+                put("pocketName", pocketName)
+                put("isVertical", isVertical)
+                put("createdAt", createdAt)
+            }
+            if (!writeMeta(dst, PROJECT_META, updated)) {
+                deleteDirSafely(dst, root)
+                return null
+            }
+            ProjectData(
+                id = newId,
+                name = finalName,
+                pocketName = pocketName,
+                isVertical = isVertical,
+                iconUri = resolveIcon(dst),
+                createdAt = createdAt
+            )
+        } catch (e: Exception) {
+            Log.e(TAG, "Error importing project", e)
+            deleteDirSafely(dst, root)
+            null
         }
     }
 

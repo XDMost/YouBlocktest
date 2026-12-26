@@ -57,7 +57,8 @@ fun CubeIcon(modifier: Modifier = Modifier) {
 fun ModelRow(
     name: String,
     onAction: (ItemAction) -> Unit,
-    extra: ItemAction? = null
+    extra: ItemAction? = null,
+    onClick: (() -> Unit)? = null
 ) {
     val titleFont = FontFamily(Font(R.font.russo_one, FontWeight.Normal))
 
@@ -67,6 +68,7 @@ fun ModelRow(
             .clip(RoundedCornerShape(12.dp))
             .background(CardColor)
             .border(1.dp, BorderColor, RoundedCornerShape(12.dp))
+            .let { base -> if (onClick != null) base.clickable { onClick() } else base }
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {

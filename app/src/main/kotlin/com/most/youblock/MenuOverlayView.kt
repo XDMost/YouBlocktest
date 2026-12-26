@@ -61,7 +61,7 @@ class MenuOverlayView(context: Context) : View(context) {
         val cy = mainCy()
         val e = smooth(progress)
         if (progress > 0.001f) drawPanel(canvas, cx, cy, e)
-        for (i in 1..3) {
+        for (i in 1..4) {
             val s = itemScale(i)
             if (s > 0.001f) drawSubItem(canvas, cx, cy + gap * i, s, i)
         }
@@ -74,7 +74,7 @@ class MenuOverlayView(context: Context) : View(context) {
     private fun drawPanel(c: Canvas, cx: Float, cy: Float, e: Float) {
         val half = dp(31f)
         val top = cy - mainHalf
-        val fullBottom = cy + gap * 3 + subHalf + dp(12f)
+        val fullBottom = cy + gap * 4 + subHalf + dp(12f)
         val bottom = top + (fullBottom - top) * e
         val r = minOf(dp(20f), (bottom - top) / 2f).coerceAtLeast(0f)
         rect.set(cx - half, top, cx + half, bottom)
@@ -135,13 +135,32 @@ class MenuOverlayView(context: Context) : View(context) {
             // Отладка: три столбика, заливаются, когда включено
             val active = GameMenuBridge.showDebug
             drawCard(c, cx, cy, half, if (active) colorText else colorCard, shadow = false)
-            fill.color = if (active) colorDark else colorText
+            fillP.color = if (active) colorDark else colorText
             val bw = dp(4f) * s
             for ((k, hgt) in listOf(10f, 16f, 22f).withIndex()) {
                 val left = cx - dp(9f) * s + k * dp(6.5f) * s
                 val bottom = cy + dp(11f) * s
-                c.drawRect(left, bottom - dp(hgt) * s, left + bw, bottom, fill)
+                c.drawRect(left, bottom - dp(hgt) * s, left + bw, bottom, fillP)
             }
+        } else if (i == 3) {
+            // Свободная камера: крестовина перемещения со стрелками
+            val active = GameMenuBridge.freeCamera
+            drawCard(c, cx, cy, half, if (active) colorText else colorCard, shadow = false)
+            val h = dp(10.5f) * s
+            val tip = dp(3.5f) * s
+            iconP.color = if (active) colorDark else colorText
+            iconP.strokeWidth = dp(2.3f)
+            c.drawLine(cx - h, cy, cx + h, cy, iconP)
+            c.drawLine(cx, cy - h, cx, cy + h, iconP)
+            // Наконечники стрелок
+            c.drawLine(cx - h, cy, cx - h + tip, cy - tip, iconP)
+            c.drawLine(cx - h, cy, cx - h + tip, cy + tip, iconP)
+            c.drawLine(cx + h, cy, cx + h - tip, cy - tip, iconP)
+            c.drawLine(cx + h, cy, cx + h - tip, cy + tip, iconP)
+            c.drawLine(cx, cy - h, cx - tip, cy - h + tip, iconP)
+            c.drawLine(cx, cy - h, cx + tip, cy - h + tip, iconP)
+            c.drawLine(cx, cy + h, cx - tip, cy + h - tip, iconP)
+            c.drawLine(cx, cy + h, cx + tip, cy + h - tip, iconP)
         } else {
             // Выход обратно: стрелка влево
             drawCard(c, cx, cy, half, colorCard, shadow = false)
@@ -172,7 +191,7 @@ class MenuOverlayView(context: Context) : View(context) {
 
     /** Кнопки панели появляются по очереди: 0 — не видна, 1 — полностью. */
     private fun itemScale(i: Int): Float {
-        val raw = (progress - 0.25f - (i - 1) * 0.18f) / 0.6f
+        val raw = (progress - 0.08f - (i - 1) * 0.10f) / 0.50f
         return smooth(raw)
     }
 
@@ -204,22 +223,27 @@ class MenuOverlayView(context: Context) : View(context) {
         if (!open) return false
 
         val hit = subHalf + dp(8f)
-        if (itemScale(1) > 0.8f && dist(x, y, cx, cy + gap) <= hit) {
+        if (itemScale(1) > 0.5f && dist(x, y, cx, cy + gap) <= hit) {
             GameMenuBridge.showCoords = !GameMenuBridge.showCoords
             invalidate()
             return true
         }
-        if (itemScale(2) > 0.8f && dist(x, y, cx, cy + gap * 2) <= hit) {
+        if (itemScale(2) > 0.5f && dist(x, y, cx, cy + gap * 2) <= hit) {
             GameMenuBridge.showDebug = !GameMenuBridge.showDebug
             invalidate()
             return true
         }
-        if (itemScale(3) > 0.8f && dist(x, y, cx, cy + gap * 3) <= hit) {
+        if (itemScale(3) > 0.5f && dist(x, y, cx, cy + gap * 3) <= hit) {
+            GameMenuBridge.freeCamera = !GameMenuBridge.freeCamera
+            invalidate()
+            return true
+        }
+        if (itemScale(4) > 0.5f && dist(x, y, cx, cy + gap * 4) <= hit) {
+            GameMenuBridge.freeCamera = false
             (context as? Activity)?.finish()
             return true
         }
-        setOpen(false)
-        return true
+        return false
     }
 
     private fun dist(x1: Float, y1: Float, x2: Float, y2: Float): Float {

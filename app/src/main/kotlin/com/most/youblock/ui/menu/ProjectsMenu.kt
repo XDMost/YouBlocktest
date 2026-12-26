@@ -18,9 +18,14 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,8 +55,10 @@ fun ProjectsMenu(
     onBack: () -> Unit,
     onCreateNewProject: () -> Unit,
     onOpenProject: (ProjectData) -> Unit,
-    onItemAction: (ProjectData, ItemAction) -> Unit
+    onItemAction: (ProjectData, ItemAction) -> Unit,
+    onImportProject: () -> Unit = {}
 ) {
+    var topMenuExpanded by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -102,14 +109,49 @@ fun ProjectsMenu(
                 modifier = Modifier.padding(start = 16.dp).weight(1f)
             )
 
-            Canvas(modifier = Modifier.size(40.dp)) {
-                val dotRadius = 2.dp.toPx()
-                val spacing = 6.dp.toPx()
-                val centerX = size.width / 2
-                val centerY = size.height / 2
-                drawCircle(color = textPrimary, radius = dotRadius, center = Offset(centerX, centerY - spacing))
-                drawCircle(color = textPrimary, radius = dotRadius, center = Offset(centerX, centerY))
-                drawCircle(color = textPrimary, radius = dotRadius, center = Offset(centerX, centerY + spacing))
+            Box {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) { topMenuExpanded = true },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Canvas(modifier = Modifier.size(24.dp)) {
+                        val dotRadius = 2.dp.toPx()
+                        val spacing = 6.dp.toPx()
+                        val centerX = size.width / 2
+                        val centerY = size.height / 2
+                        drawCircle(color = textPrimary, radius = dotRadius, center = Offset(centerX, centerY - spacing))
+                        drawCircle(color = textPrimary, radius = dotRadius, center = Offset(centerX, centerY))
+                        drawCircle(color = textPrimary, radius = dotRadius, center = Offset(centerX, centerY + spacing))
+                    }
+                }
+
+                DropdownMenu(
+                    expanded = topMenuExpanded,
+                    onDismissRequest = { topMenuExpanded = false },
+                    containerColor = cardBg,
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = LanguageManager.get("import_project"),
+                                fontSize = 16.sp,
+                                fontFamily = buttonFont,
+                                color = textPrimary
+                            )
+                        },
+                        onClick = {
+                            topMenuExpanded = false
+                            onImportProject()
+                        }
+                    )
+                }
             }
         }
 
@@ -169,8 +211,19 @@ fun ProjectsMenu(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             if (iconExists) {
+                                val iconFile = remember(project.iconUri) { File(project.iconUri!!) }
+                                val cacheKey = remember(project.iconUri, iconFile.lastModified()) {
+                                    "${iconFile.absolutePath}_${iconFile.lastModified()}"
+                                }
                                 Image(
-                                    painter = rememberAsyncImagePainter(model = ImageRequest.Builder(context).data(File(project.iconUri!!)).crossfade(true).build()),
+                                    painter = rememberAsyncImagePainter(
+                                        model = ImageRequest.Builder(context)
+                                            .data(iconFile)
+                                            .memoryCacheKey(cacheKey)
+                                            .diskCacheKey(cacheKey)
+                                            .crossfade(true)
+                                            .build()
+                                    ),
                                     contentDescription = "Icon",
                                     modifier = Modifier.size(48.dp).clip(IconShape),
                                     contentScale = ContentScale.Crop
@@ -250,8 +303,19 @@ fun ProjectGridCard(
                     .border(1.dp, Color(0xFF4A4A4A), RoundedCornerShape(16.dp))
             ) {
                 if (iconExists) {
+                    val iconFile = remember(project.iconUri) { File(project.iconUri!!) }
+                    val cacheKey = remember(project.iconUri, iconFile.lastModified()) {
+                        "${iconFile.absolutePath}_${iconFile.lastModified()}"
+                    }
                     Image(
-                        painter = rememberAsyncImagePainter(model = ImageRequest.Builder(context).data(File(project.iconUri!!)).crossfade(true).build()),
+                        painter = rememberAsyncImagePainter(
+                            model = ImageRequest.Builder(context)
+                                .data(iconFile)
+                                .memoryCacheKey(cacheKey)
+                                .diskCacheKey(cacheKey)
+                                .crossfade(true)
+                                .build()
+                        ),
                         contentDescription = "Icon",
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop

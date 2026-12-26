@@ -1,37 +1,64 @@
 package com.most.youblock
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
 import android.content.pm.ActivityInfo
+import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
+import android.os.SystemClock
+import android.util.TypedValue
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.TextView
+import android.widget.Toast
 import com.badlogic.gdx.backends.android.AndroidApplication
 import com.badlogic.gdx.backends.android.AndroidApplicationConfiguration
 import com.badlogic.gdx.files.FileHandle
+import com.most.youblock.game.SceneEditorBridge
 import com.most.youblock.game.SceneLoader
 import com.most.youblock.game.YouBlockGame
 import java.io.File
+import java.util.concurrent.Executors
 
 /**
  * Игра для одной сцены: libGDX рисует мир, Canvas рисует меню поверх.
- * Ориентация принудительная: горизонтальный проект всегда в альбоме,
- * вертикальный — всегда в портрете, даже если включён автоповорот.
+ * Ориентация определяется мгновенно по project.json, а сама сцена, 3D-модели и текстуры
+ * загружаются в фоновом потоке, чтобы запуск не зависал.
  */
 class GameActivity : AndroidApplication() {
 
     private var forcedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-    private lateinit var glView: View
+    private var loadingOverlay: View? = null
+    private var overlaysController: GameOverlaysController? = null
+    private var editorOverlay: SceneEditorOverlayView? = null
+    private var editorMode = false
+    private var sceneDirFile: File? = null
+    private val saveExecutor = Executors.newSingleThreadExecutor()
+    private var loadingShownAtMs = 0L
+    private var dismissScheduled = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Без системной анимации открытия: иначе игровая поверхность мигает во время перехода
         overridePendingTransition(0, 0)
 
-        val scene = intent.getStringExtra(EXTRA_SCENE_DIR)
-            ?.let { SceneLoader.loadScene(FileHandle(File(it))) }
+        val scenePath = intent.getStringExtra(EXTRA_SCENE_DIR)
+        editorMode = intent.getBooleanExtra(EXTRA_EDITOR_MODE, false)
+        sceneDirFile = scenePath?.let { File(it) }
+        val sceneHandle = sceneDirFile?.let { FileHandle(it) }
 
-        forcedOrientation = if (scene?.isVertical == true) {
+        val isVertical = sceneHandle?.let { SceneLoader.readIsVertical(it) } ?: false
+        if (editorMode) {
+            val isEn = AppSettings.getLanguage(this) == AppSettings.LANG_EN
+            SceneEditorBridge.resetSession(
+                sceneName = sceneDirFile?.name ?: "",
+                isVertical = isVertical,
+                isEn = isEn
+            )
+        }
+        forcedOrientation = if (isVertical) {
             ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         } else {
             ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
@@ -42,29 +69,189 @@ class GameActivity : AndroidApplication() {
             useAccelerometer = false
             useCompass = false
             useImmersiveMode = true
+            depth = 24
         }
 
-        glView = initializeForView(
-            YouBlockGame(listOfNotNull(scene), { runOnUiThread { finish() } }, true) {
-                // Показываем игру сразу после первого кадра, без фиксированной задержки
-                runOnUiThread { glView.visibility = View.VISIBLE }
-            },
+        val root = FrameLayout(this)
+        val glView = initializeForView(
+            YouBlockGame(
+                scenes = emptyList(),
+                onExit = {
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) finish()
+                    }
+                },
+                externalMenu = true,
+                showLoadingText = true,
+                waitForLoadBeforeReady = true,
+                onReady = {
+                    runOnUiThread {
+                        dismissLoadingOverlay(root)
+                    }
+                },
+                asyncSceneSupplier = {
+                    sceneHandle?.let { SceneLoader.loadScene(it) }
+                },
+                editorMode = editorMode
+            ),
             config
         )
 
+        val loadingView = createLoadingOverlay()
+        loadingOverlay = loadingView
+        loadingShownAtMs = SystemClock.elapsedRealtime()
+
         window.setBackgroundDrawable(ColorDrawable(0xFF000000.toInt()))
-        val root = FrameLayout(this)
         root.addView(
             glView,
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         )
+
+        if (editorMode) {
+            val hud = SceneEditorOverlayView(
+                context = this,
+                onSave = { persistEditorChanges(showToast = true) },
+                onBack = {
+                    persistEditorChanges(showToast = false) {
+                        runOnUiThread {
+                            if (!isFinishing && !isDestroyed) finish()
+                        }
+                    }
+                }
+            )
+            editorOverlay = hud
+            root.addView(
+                hud,
+                FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            )
+        } else {
+            val overlayLayer = FrameLayout(this)
+            overlaysController = GameOverlaysController(this, overlayLayer)
+            root.addView(
+                overlayLayer,
+                FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            )
+            root.addView(
+                MenuOverlayView(this),
+                FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            )
+        }
+
         root.addView(
-            MenuOverlayView(this),
+            loadingView,
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         )
         setContentView(root)
-        // Скрываем игровой вид до первого кадра, чтобы не было вспышки
-        glView.visibility = View.INVISIBLE
+    }
+
+    private fun persistEditorChanges(showToast: Boolean, onDone: (() -> Unit)? = null) {
+        val dir = sceneDirFile
+        if (!editorMode || dir == null || !SceneEditorBridge.active) {
+            onDone?.invoke()
+            return
+        }
+        val camSnap = SceneEditorBridge.cameraSnapshot
+        val objSnaps = SceneEditorBridge.transformSnapshots.toMap()
+        saveExecutor.execute {
+            var allOk = SceneAssetManager.saveSceneCamera(
+                dir,
+                SceneCameraConfig(
+                    x = camSnap.x,
+                    y = camSnap.y,
+                    z = camSnap.z,
+                    rotX = camSnap.rotX,
+                    rotY = camSnap.rotY,
+                    rotZ = camSnap.rotZ,
+                    fov = camSnap.fov,
+                    zoom = camSnap.zoom,
+                    isCustom = true
+                )
+            )
+            for ((id, t) in objSnaps) {
+                if (id.isNotEmpty()) {
+                    val saved = SceneAssetManager.saveObjectTransform(
+                        dir,
+                        id,
+                        ObjectTransformData(
+                            x = t.x,
+                            y = t.y,
+                            z = t.z,
+                            rotX = t.rotX,
+                            rotY = t.rotY,
+                            rotZ = t.rotZ,
+                            scaleX = t.scaleX,
+                            scaleY = t.scaleY,
+                            scaleZ = t.scaleZ,
+                            rotation2d = t.rotation2d
+                        )
+                    )
+                    if (!saved) allOk = false
+                }
+            }
+            if (showToast) {
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) {
+                        Toast.makeText(
+                            this,
+                            LanguageManager.get(if (allOk) "options_saved" else "error_action"),
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+            }
+            onDone?.invoke()
+        }
+    }
+
+    private fun createLoadingOverlay(): View {
+        val container = FrameLayout(this).apply {
+            setBackgroundColor(0xFF000000.toInt())
+            isClickable = true
+        }
+        val label = TextView(this).apply {
+            text = "Загрузка проекта"
+            setTextColor(0xFFE4E6DE.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            gravity = Gravity.CENTER
+            typeface = try {
+                Typeface.createFromAsset(assets, "fonts/ui.ttf")
+            } catch (_: Exception) {
+                Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+            }
+        }
+        container.addView(
+            label,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER
+            )
+        )
+        return container
+    }
+
+    private fun dismissLoadingOverlay(root: FrameLayout) {
+        val overlay = loadingOverlay ?: return
+        if (dismissScheduled) return
+        dismissScheduled = true
+        val elapsed = SystemClock.elapsedRealtime() - loadingShownAtMs
+        val remaining = (MIN_LOADING_MS - elapsed).coerceAtLeast(0L)
+        overlay.postDelayed({
+            if (isFinishing || isDestroyed || loadingOverlay !== overlay) return@postDelayed
+            overlay.animate()
+                .alpha(0f)
+                .setDuration(180L)
+                .setListener(object : AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: Animator) {
+                        if (loadingOverlay === overlay) {
+                            overlay.visibility = View.GONE
+                            root.removeView(overlay)
+                            loadingOverlay = null
+                        }
+                    }
+                })
+                .start()
+        }, remaining)
     }
 
     override fun finish() {
@@ -72,10 +259,44 @@ class GameActivity : AndroidApplication() {
         overridePendingTransition(0, 0)
     }
 
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (editorMode) {
+            persistEditorChanges(showToast = false) {
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) finish()
+                }
+            }
+        } else {
+            super.onBackPressed()
+        }
+    }
+
     override fun onResume() {
         super.onResume()
-        // Возврат из других экранов (например, после выхода из меню): снова фиксируем ориентацию
         applyForcedOrientation()
+        if (!editorMode) overlaysController?.start()
+    }
+
+    override fun onPause() {
+        if (editorMode) {
+            persistEditorChanges(showToast = false)
+        } else {
+            overlaysController?.stop()
+        }
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        if (editorMode) {
+            editorOverlay?.dispose()
+            editorOverlay = null
+            SceneEditorBridge.endSession()
+        }
+        overlaysController?.dispose()
+        overlaysController = null
+        saveExecutor.shutdown()
+        super.onDestroy()
     }
 
     private fun applyForcedOrientation() {
@@ -86,5 +307,7 @@ class GameActivity : AndroidApplication() {
 
     companion object {
         const val EXTRA_SCENE_DIR = "scene_dir"
+        const val EXTRA_EDITOR_MODE = "editor_mode"
+        private const val MIN_LOADING_MS = 500L
     }
 }

@@ -6,10 +6,31 @@ import android.os.Bundle
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.most.youblock.common.R
+import com.most.youblock.export.ApkExporter
+import com.most.youblock.export.ProjectArchiveManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -19,18 +40,26 @@ class MainActivity : ComponentActivity() {
     // Меняется при каждом возвращении в приложение, чтобы перечитать файлы
     // после того, как пользователь выдал доступ в системных настройках
     private var resumeTick by mutableIntStateOf(0)
+    private var startupInitDone = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        LanguageManager.load(this, "ru")
+        LanguageManager.load(this, AppSettings.getLanguage(this))
 
-        if (!ProjectManager.hasStorageAccess()) {
-            startActivity(
-                Intent(
-                    Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                    Uri.parse("package:$packageName")
+        if (savedInstanceState == null &&
+            android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R &&
+            !ProjectManager.hasStorageAccess()
+        ) {
+            try {
+                startActivity(
+                    Intent(
+                        Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                        Uri.parse("package:$packageName")
+                    )
                 )
-            )
+            } catch (_: Exception) {
+                // На части эмуляторов/прошивок системный экран недоступен — не блокируем запуск
+            }
         }
 
         setContent {
@@ -57,6 +86,12 @@ class MainActivity : ComponentActivity() {
             var sceneToDelete by remember { mutableStateOf<SceneData?>(null) }
             var sceneToEdit by remember { mutableStateOf<SceneData?>(null) }
 
+            var pendingExportProject by remember { mutableStateOf<ProjectData?>(null) }
+            var busyMessage by remember { mutableStateOf<String?>(null) }
+            var errorDialogMessage by remember { mutableStateOf<Pair<String, String>?>(null) }
+            var showPrivacyPolicy by remember { mutableStateOf(false) }
+            var languageTick by remember { mutableIntStateOf(0) }
+
             fun reloadProjects() {
                 scope.launch {
                     projects = withContext(Dispatchers.IO) { ProjectManager.loadProjects(context) }
@@ -69,16 +104,104 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // Перечитываем проекты при старте и при каждом возврате в приложение
+            val exportYbLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.CreateDocument("application/octet-stream")
+            ) { uri ->
+                val target = pendingExportProject
+                pendingExportProject = null
+                if (uri != null && target != null) {
+                    scope.launch {
+                        busyMessage = LanguageManager.get("exporting_yb")
+                        val result = withContext(Dispatchers.IO) {
+                            ProjectArchiveManager.exportYb(context, target, uri)
+                        }
+                        busyMessage = null
+                        result.fold(
+                            onSuccess = {
+                                Toast.makeText(context, LanguageManager.get("export_yb_done"), Toast.LENGTH_SHORT).show()
+                            },
+                            onFailure = { e ->
+                                errorDialogMessage = LanguageManager.get("export_error") to (e.message ?: LanguageManager.get("error_action"))
+                            }
+                        )
+                    }
+                }
+            }
+
+            val exportApkLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.CreateDocument("application/vnd.android.package-archive")
+            ) { uri ->
+                val target = pendingExportProject
+                pendingExportProject = null
+                if (uri != null && target != null) {
+                    scope.launch {
+                        busyMessage = LanguageManager.get("exporting_apk")
+                        val result = withContext(Dispatchers.IO) {
+                            ApkExporter.exportApk(context, target, uri) { status ->
+                                scope.launch(Dispatchers.Main) {
+                                    if (busyMessage != null) busyMessage = status
+                                }
+                            }
+                        }
+                        busyMessage = null
+                        result.fold(
+                            onSuccess = { sizeBytes ->
+                                val mb = String.format(java.util.Locale.US, "%.1f", sizeBytes / (1024.0 * 1024.0))
+                                Toast.makeText(
+                                    context,
+                                    "${LanguageManager.get("export_apk_done")} ($mb МБ)",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            },
+                            onFailure = { e ->
+                                errorDialogMessage = LanguageManager.get("export_error") to (e.message ?: LanguageManager.get("error_action"))
+                            }
+                        )
+                    }
+                }
+            }
+
+            val importYbLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.OpenDocument()
+            ) { uri ->
+                if (uri != null) {
+                    scope.launch {
+                        busyMessage = LanguageManager.get("importing_project")
+                        val result = withContext(Dispatchers.IO) {
+                            ProjectArchiveManager.importYb(context, uri)
+                        }
+                        busyMessage = null
+                        result.fold(
+                            onSuccess = { imported ->
+                                reloadProjects()
+                                Toast.makeText(
+                                    context,
+                                    "${LanguageManager.get("import_done")}: ${imported.name}",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            },
+                            onFailure = { e ->
+                                errorDialogMessage = LanguageManager.get("import_error") to (e.message ?: LanguageManager.get("invalid_yb_file"))
+                            }
+                        )
+                    }
+                }
+            }
+
+            // Перечитываем проекты при старте и возврате; тяжёлую миграцию и скрытие .nomedia делаем один раз
             LaunchedEffect(resumeTick) {
                 try {
-                    projects = withContext(Dispatchers.IO) {
-                        ProjectManager.hideFromGallery(context)
-                        ProjectManager.migrateLegacy(context)
+                    val loaded = withContext(Dispatchers.IO) {
+                        if (!startupInitDone) {
+                            startupInitDone = true
+                            ProjectManager.hideFromGallery(context)
+                            ProjectManager.migrateLegacy(context)
+                        }
                         ProjectManager.loadProjects(context)
                     }
+                    projects = loaded
                 } catch (e: Exception) {
-                    Toast.makeText(context, "Error loading", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "Ошибка загрузки", Toast.LENGTH_SHORT).show()
                 } finally {
                     isLoading = false
                 }
@@ -123,7 +246,28 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     ItemAction.RENAME -> projectToRename = project
-                    ItemAction.DELETE -> projectToDelete = project
+                    ItemAction.DELETE -> {
+                        if (!AppSettings.isConfirmDeleteEnabled(context)) {
+                            scope.launch {
+                                val ok = withContext(Dispatchers.IO) {
+                                    ProjectManager.deleteProject(context, project.id)
+                                }
+                                if (currentProject?.id == project.id) {
+                                    currentProject = null
+                                    scenes = emptyList()
+                                    currentScreen = "projects"
+                                }
+                                reloadProjects()
+                                Toast.makeText(
+                                    context,
+                                    LanguageManager.get(if (ok) "item_deleted" else "error_action"),
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        } else {
+                            projectToDelete = project
+                        }
+                    }
                     ItemAction.OPTIONS -> projectToEdit = project
                     ItemAction.TEXTURE, ItemAction.PICK_SPRITE, ItemAction.REMOVE_TEXTURE -> Unit
                 }
@@ -148,13 +292,30 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         ItemAction.RENAME -> sceneToRename = scene
-                        ItemAction.DELETE -> sceneToDelete = scene
+                        ItemAction.DELETE -> {
+                            if (!AppSettings.isConfirmDeleteEnabled(context)) {
+                                scope.launch {
+                                    val ok = withContext(Dispatchers.IO) {
+                                        ProjectManager.deleteScene(context, project.id, scene.id)
+                                    }
+                                    reloadScenes(project.id)
+                                    Toast.makeText(
+                                        context,
+                                        LanguageManager.get(if (ok) "item_deleted" else "error_action"),
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            } else {
+                                sceneToDelete = scene
+                            }
+                        }
                         ItemAction.OPTIONS -> sceneToEdit = scene
                         ItemAction.TEXTURE, ItemAction.PICK_SPRITE, ItemAction.REMOVE_TEXTURE -> Unit
                     }
                 }
             }
 
+            key(languageTick) {
             when (currentScreen) {
                 "main" -> {
                     MainMenu(
@@ -162,7 +323,18 @@ class MainActivity : ComponentActivity() {
                         isLoading = isLoading,
                         onOpenProjects = { currentScreen = "projects" },
                         onCreateNewProject = { showNewProjectDialog = true },
-                        onOpenProject = openProject
+                        onOpenProject = openProject,
+                        onOpenSettings = { currentScreen = "settings" },
+                        onOpenPrivacyPolicy = { showPrivacyPolicy = true }
+                    )
+                }
+                "settings" -> {
+                    SettingsMenu(
+                        onBack = { currentScreen = "main" },
+                        onLanguageChanged = { lang ->
+                            LanguageManager.load(context, lang)
+                            languageTick++
+                        }
                     )
                 }
                 "projects" -> {
@@ -171,7 +343,8 @@ class MainActivity : ComponentActivity() {
                         onBack = { currentScreen = "main" },
                         onCreateNewProject = { showNewProjectDialog = true },
                         onOpenProject = openProject,
-                        onItemAction = onProjectAction
+                        onItemAction = onProjectAction,
+                        onImportProject = { importYbLauncher.launch(arrayOf("*/*")) }
                     )
                 }
                 "scenes" -> {
@@ -200,10 +373,19 @@ class MainActivity : ComponentActivity() {
                                     Intent(this@MainActivity, GameActivity::class.java)
                                         .putExtra(GameActivity.EXTRA_SCENE_DIR, dir?.absolutePath)
                                 )
+                            },
+                            onOpenVisualEditor = {
+                                val dir = ProjectManager.getSceneDir(currentProject!!.id, currentScene!!.id)
+                                startActivity(
+                                    Intent(this@MainActivity, GameActivity::class.java)
+                                        .putExtra(GameActivity.EXTRA_SCENE_DIR, dir?.absolutePath)
+                                        .putExtra(GameActivity.EXTRA_EDITOR_MODE, true)
+                                )
                             }
                         )
                     }
                 }
+            }
             }
 
             // ---------- Настройки ----------
@@ -213,14 +395,25 @@ class MainActivity : ComponentActivity() {
                     isNameTaken = { n -> ProjectManager.isProjectNameTaken(n, target.id) },
                     project = target,
                     onDismiss = { projectToEdit = null },
-                    onSave = { name, pocket, vertical ->
+                    onSave = { name, pocket, vertical, newIconUri, removeIcon ->
                         projectToEdit = null
                         scope.launch {
                             val ok = withContext(Dispatchers.IO) {
-                                ProjectManager.updateProjectOptions(context, target.id, name, pocket, vertical)
+                                val optsOk = ProjectManager.updateProjectOptions(context, target.id, name, pocket, vertical)
+                                val iconOk = when {
+                                    newIconUri != null -> ProjectManager.updateProjectIcon(context, target.id, newIconUri)
+                                    removeIcon -> ProjectManager.removeProjectIcon(target.id)
+                                    else -> true
+                                }
+                                optsOk && iconOk
                             }
                             if (currentProject?.id == target.id) {
-                                currentProject = currentProject?.copy(name = name, pocketName = pocket, isVertical = vertical)
+                                val updatedIcon = when {
+                                    removeIcon -> null
+                                    newIconUri != null -> ProjectManager.getProjectDir(target.id)?.let { java.io.File(it, "icon.png").takeIf { f -> f.exists() }?.absolutePath }
+                                    else -> currentProject?.iconUri
+                                }
+                                currentProject = currentProject?.copy(name = name, pocketName = pocket, isVertical = vertical, iconUri = updatedIcon)
                             }
                             reloadProjects()
                             Toast.makeText(
@@ -228,6 +421,50 @@ class MainActivity : ComponentActivity() {
                                 LanguageManager.get(if (ok) "options_saved" else "error_action"),
                                 Toast.LENGTH_SHORT
                             ).show()
+                        }
+                    },
+                    onExportYb = { name, pocket, vertical, newIconUri, removeIcon ->
+                        projectToEdit = null
+                        scope.launch {
+                            val updated = withContext(Dispatchers.IO) {
+                                if (!ProjectManager.isProjectNameTaken(name, target.id)) {
+                                    ProjectManager.updateProjectOptions(context, target.id, name, pocket, vertical)
+                                }
+                                when {
+                                    newIconUri != null -> ProjectManager.updateProjectIcon(context, target.id, newIconUri)
+                                    removeIcon -> ProjectManager.removeProjectIcon(target.id)
+                                }
+                                val iconPath = ProjectManager.getProjectDir(target.id)
+                                    ?.let { java.io.File(it, "icon.png").takeIf { f -> f.exists() }?.absolutePath }
+                                target.copy(name = name, pocketName = pocket, isVertical = vertical, iconUri = iconPath)
+                            }
+                            if (currentProject?.id == target.id) {
+                                currentProject = updated
+                            }
+                            pendingExportProject = updated
+                            reloadProjects()
+                            exportYbLauncher.launch(ProjectArchiveManager.suggestYbFileName(updated.name))
+                        }
+                    },
+                    onExportApk = { name, pocket, vertical, newIconUri, removeIcon ->
+                        projectToEdit = null
+                        scope.launch {
+                            val updated = withContext(Dispatchers.IO) {
+                                ProjectManager.updateProjectOptions(context, target.id, name, pocket, vertical)
+                                when {
+                                    newIconUri != null -> ProjectManager.updateProjectIcon(context, target.id, newIconUri)
+                                    removeIcon -> ProjectManager.removeProjectIcon(target.id)
+                                }
+                                val iconPath = ProjectManager.getProjectDir(target.id)
+                                    ?.let { java.io.File(it, "icon.png").takeIf { f -> f.exists() }?.absolutePath }
+                                target.copy(name = name, pocketName = pocket, isVertical = vertical, iconUri = iconPath)
+                            }
+                            if (currentProject?.id == target.id) {
+                                currentProject = updated
+                            }
+                            pendingExportProject = updated
+                            reloadProjects()
+                            exportApkLauncher.launch(ApkExporter.suggestApkFileName(updated.name))
                         }
                     }
                 )
@@ -375,6 +612,7 @@ class MainActivity : ComponentActivity() {
             if (showNewProjectDialog) {
                 NewProjectDialog(
                     isNameTaken = { n -> ProjectManager.isProjectNameTaken(n) },
+                    autofillEnabled = AppSettings.isAutofillEnabled(context),
                     onDismiss = { showNewProjectDialog = false },
                     onCreate = { newProject, imageUri ->
                         scope.launch {
@@ -395,8 +633,18 @@ class MainActivity : ComponentActivity() {
             }
 
             if (showNewSceneDialog) {
+                val baseSceneName = if (AppSettings.getLanguage(context) == AppSettings.LANG_EN) "Scene" else "Сцена"
+                val suggestedSceneName = remember(scenes, baseSceneName) {
+                    var n = scenes.size + 1
+                    while (currentProject?.let { ProjectManager.isSceneNameTaken(it.id, "$baseSceneName $n") } == true) {
+                        n++
+                    }
+                    "$baseSceneName $n"
+                }
                 NewSceneDialog(
                     isNameTaken = { n -> currentProject?.let { ProjectManager.isSceneNameTaken(it.id, n) } ?: false },
+                    autofillEnabled = AppSettings.isAutofillEnabled(context),
+                    suggestedName = suggestedSceneName,
                     onDismiss = { showNewSceneDialog = false },
                     onCreate = { newScene, imageUri, mode ->
                         val project = currentProject
@@ -420,6 +668,52 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 )
+            }
+
+            // ---------- Прогресс и ошибки экспорта/импорта ----------
+
+            busyMessage?.let { msg ->
+                val textPrimary = Color(0xFFE4E6DE)
+                val cardBg = Color(0xFF383838)
+                val buttonFont = FontFamily(Font(R.font.aminahs_bold, FontWeight.Normal))
+                AlertDialog(
+                    onDismissRequest = {},
+                    containerColor = cardBg,
+                    text = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(
+                                color = textPrimary,
+                                strokeWidth = 3.dp,
+                                modifier = Modifier.size(28.dp)
+                            )
+                            Spacer(modifier = Modifier.width(16.dp))
+                            Text(msg, color = textPrimary, fontSize = 15.sp, fontFamily = buttonFont)
+                        }
+                    },
+                    confirmButton = {}
+                )
+            }
+
+            errorDialogMessage?.let { (title, message) ->
+                val textPrimary = Color(0xFFE4E6DE)
+                val textSecondary = Color(0xFF8E928D)
+                val cardBg = Color(0xFF383838)
+                val titleFont = FontFamily(Font(R.font.russo_one, FontWeight.Normal))
+                val buttonFont = FontFamily(Font(R.font.aminahs_bold, FontWeight.Normal))
+                AlertDialog(
+                    onDismissRequest = { errorDialogMessage = null },
+                    containerColor = cardBg,
+                    title = { Text(title, color = textPrimary, fontFamily = titleFont) },
+                    text = { Text(message, color = textSecondary, fontSize = 14.sp, fontFamily = buttonFont) },
+                    confirmButton = {
+                        TextButton(onClick = { errorDialogMessage = null }) {
+                            Text(LanguageManager.get("close"), color = textPrimary, fontFamily = buttonFont)
+                        }
+                    }
+                )
+            }
+            if (showPrivacyPolicy) {
+                PrivacyPolicyDialog(onDismiss = { showPrivacyPolicy = false })
             }
         }
     }
