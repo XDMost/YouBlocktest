@@ -1090,7 +1090,7 @@ fun SceneEditor(
 }
 
 @Composable
-private fun NameInputDialog(
+internal fun NameInputDialog(
     title: String,
     initialName: String,
     isTaken: (String) -> Boolean = { false },

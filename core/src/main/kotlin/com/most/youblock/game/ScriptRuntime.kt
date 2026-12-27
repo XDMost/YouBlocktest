@@ -666,8 +666,10 @@ class ScriptEngine(
                 val fr = (1f - maxOf(a.friction, b.friction).coerceIn(0f, 1f) * dt * 8f).coerceIn(0f, 1f)
 
                 val landingOnStaticTop = is3dMode && (
-                    (!a.isStaticBody && b.isStaticBody && a.vy <= 0f && a.prevY - a.currentHeight() * 0.5f >= b.y + b.currentHeight() * 0.5f - 14f) ||
-                        (!b.isStaticBody && a.isStaticBody && b.vy <= 0f && b.prevY - b.currentHeight() * 0.5f >= a.y + a.currentHeight() * 0.5f - 14f)
+                    (!a.isStaticBody && b.isStaticBody && a.vy <= 0f &&
+                        a.prevY - a.currentHeight() * 0.5f >= b.y + b.currentHeight() * 0.5f - minOf(6f, b.currentHeight() * 0.25f)) ||
+                        (!b.isStaticBody && a.isStaticBody && b.vy <= 0f &&
+                            b.prevY - b.currentHeight() * 0.5f >= a.y + a.currentHeight() * 0.5f - minOf(6f, a.currentHeight() * 0.25f))
                     )
 
                 if (!landingOnStaticTop && is3dMode && overlapZ < overlapX && overlapZ < overlapY) {

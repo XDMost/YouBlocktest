@@ -376,7 +376,7 @@ class StaticMeshCollider(
             )
             if (settleHit != null) {
                 if (settleHit.ny > 0.55f && e <= 0.001f) {
-                    y += settleHit.pushY
+                    if (settleHit.pushY > 0f) y += settleHit.pushY
                     if (outVy < 0f) outVy = 0f
                 } else {
                     x += settleHit.pushX
@@ -580,9 +580,24 @@ class StaticMeshCollider(
                     val wnz = wnzRaw / wLen
 
                     val isFloorOrCeil = abs(wny) > 0.55f
-                    if (mode == CONTACT_VERTICAL && !isFloorOrCeil) continue
+                    // Вычисляем реальный наклон грани треугольника, чтобы рёбра вертикальных стен
+                    // не срабатывали как «пол» и не замораживали гравитацию в неподвижном состоянии.
+                    val fux = bx - ax; val fuy = by - ay; val fuz = bz - az
+                    val fvx = tx - ax; val fvy = ty - ay; val fvz = tz - az
+                    val cnx = fuy * fvz - fuz * fvy
+                    val cny = fuz * fvx - fux * fvz
+                    val cnz = fux * fvy - fuy * fvx
+                    val cl = sqrt(cnx * cnx + cny * cny + cnz * cnz)
+                    val absFaceNy = if (cl > 0.00001f) abs(cny / cl) else 0f
+
+                    if (mode == CONTACT_VERTICAL) {
+                        if (!isFloorOrCeil) continue
+                        // Игнорируем вертикальные стены/боковины, кроме случая когда центр тела строго над/под узким ребром
+                        if (absFaceNy < 0.45f && !(abs(qy) > 0.88f && abs(wny) > 0.88f)) continue
+                    }
                     if (mode == CONTACT_WALL) {
                         if (isFloorOrCeil) continue
+                        if (absFaceNy > 0.65f) continue
                         // Контакты в нижней части эллипсоида (край коробки/ступенька при прыжке) не считаем стеной
                         if (qy < -0.55f && wny > 0.1f) continue
                     }

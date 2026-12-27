@@ -372,7 +372,9 @@ fun ObjectLooksTab(
                                     .border(1.dp, borderColor, RoundedCornerShape(10.dp)),
                                 contentAlignment = Alignment.Center
                             ) {
-                                if (look.isModel || is3d) {
+                                if (look.primitive.isNotBlank()) {
+                                    PrimitiveShapeIcon(shape = look.primitive, modifier = Modifier.size(34.dp))
+                                } else if (look.isModel || is3d) {
                                     CubeIcon(modifier = Modifier.size(34.dp))
                                 } else if (fileExists && file != null) {
                                     Image(
@@ -399,7 +401,7 @@ fun ObjectLooksTab(
 
                             Spacer(modifier = Modifier.width(12.dp))
 
-                            // Название образа (+ имя 3D модели при наличии)
+                            // Название образа (+ имя 3D модели или примитива)
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = look.name,
@@ -410,10 +412,17 @@ fun ObjectLooksTab(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 if (look.isModel || is3d) {
-                                    val modelLabel = if (look.modelId == "__own__") {
-                                        "3D"
-                                    } else {
-                                        modelNamesById[look.modelId] ?: "3D"
+                                    val modelLabel = when {
+                                        look.primitive.isNotBlank() -> LanguageManager.get(
+                                            when (look.primitive.lowercase()) {
+                                                "circle" -> "shape_name_circle"
+                                                "triangle" -> "shape_name_triangle"
+                                                "cylinder" -> "shape_name_cylinder"
+                                                else -> "shape_name_square"
+                                            }
+                                        )
+                                        look.modelId == "__own__" -> "3D"
+                                        else -> modelNamesById[look.modelId] ?: "3D"
                                     }
                                     Text(
                                         text = modelLabel,

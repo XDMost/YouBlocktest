@@ -16,9 +16,10 @@ data class ObjectLook(
     val id: String,
     val name: String,
     val fileName: String,
-    val modelId: String = ""
+    val modelId: String = "",
+    val primitive: String = ""
 ) {
-    val isModel: Boolean get() = modelId.isNotEmpty()
+    val isModel: Boolean get() = modelId.isNotEmpty() || primitive.isNotEmpty()
     fun file(objectDir: File): File = File(File(objectDir, ObjectLookStorage.LOOKS_DIR), fileName)
 }
 
@@ -49,8 +50,9 @@ object ObjectLookStorage {
                         val name = o.optString("name", id)
                         val fileName = o.optString("file", "$id.png")
                         val modelId = o.optString("modelId", "")
-                        if (modelId.isNotEmpty() || File(looksDir, fileName).exists()) {
-                            add(ObjectLook(id = id, name = name, fileName = fileName, modelId = modelId))
+                        val primitive = o.optString("primitive", "")
+                        if (modelId.isNotEmpty() || primitive.isNotEmpty() || File(looksDir, fileName).exists()) {
+                            add(ObjectLook(id = id, name = name, fileName = fileName, modelId = modelId, primitive = primitive))
                         }
                     }
                 }
@@ -94,6 +96,7 @@ object ObjectLookStorage {
                         put("name", l.name)
                         put("file", l.fileName)
                         if (l.modelId.isNotEmpty()) put("modelId", l.modelId)
+                        if (l.primitive.isNotEmpty()) put("primitive", l.primitive)
                     }
                 )
             }
@@ -131,23 +134,34 @@ object ObjectLookStorage {
         if (!assetFile.exists()) return
         try {
             val json = JSONObject(assetFile.readText())
-            json.put("modelId", firstModel.modelId)
+            if (firstModel.primitive.isNotEmpty()) {
+                json.remove("modelId")
+                json.put("primitive", firstModel.primitive.trim().lowercase())
+            } else {
+                json.remove("primitive")
+                json.put("modelId", firstModel.modelId)
+            }
             assetFile.writeText(json.toString(2))
         } catch (e: Exception) {
             Log.e(TAG, "Error syncing primary model", e)
         }
     }
 
-    /** Загрузка образов для 3D-объекта: образом выступает сама 3D модель. */
+    /** Загрузка образов для 3D-объекта: образом выступает сама 3D модель или фигура-примитив. */
     fun loadFor3d(objectDir: File, sceneDir: File?, defaultLookName: String = "Образ 1"): List<ObjectLook> {
         val existing = load(objectDir).filter { it.isModel }
         if (existing.isNotEmpty()) return existing
 
         val assetFile = File(objectDir, "asset.json")
-        val modelId = try {
-            if (assetFile.exists()) JSONObject(assetFile.readText()).optString("modelId", "") else ""
+        val (modelId, primitiveShape) = try {
+            if (assetFile.exists()) {
+                val json = JSONObject(assetFile.readText())
+                json.optString("modelId", "") to json.optString("primitive", "")
+            } else {
+                "" to ""
+            }
         } catch (_: Exception) {
-            ""
+            "" to ""
         }
         val hasOwnModel = objectDir.listFiles()?.any { f ->
             f.isFile && (
@@ -161,15 +175,23 @@ object ObjectLookStorage {
             hasOwnModel -> "__own__"
             else -> ""
         }
-        if (resolvedModelId.isEmpty()) return emptyList()
+        if (resolvedModelId.isEmpty() && primitiveShape.isEmpty()) return emptyList()
 
-        val label = if (resolvedModelId != "__own__" && sceneDir != null) {
+        val label = if (resolvedModelId.isNotEmpty() && resolvedModelId != "__own__" && sceneDir != null) {
             SceneAssetManager.load(sceneDir, SceneAssetManager.TYPE_MODELS)
                 .firstOrNull { it.id == resolvedModelId }?.name ?: defaultLookName
         } else {
             defaultLookName
         }
-        val seeded = listOf(ObjectLook(id = UUID.randomUUID().toString(), name = label, fileName = "", modelId = resolvedModelId))
+        val seeded = listOf(
+            ObjectLook(
+                id = UUID.randomUUID().toString(),
+                name = label,
+                fileName = "",
+                modelId = resolvedModelId,
+                primitive = primitiveShape.trim().lowercase()
+            )
+        )
         saveMeta(objectDir, seeded)
         return seeded
     }
@@ -184,6 +206,23 @@ object ObjectLookStorage {
                 name = name.trim().ifEmpty { "Модель ${existing.size + 1}" },
                 fileName = "",
                 modelId = modelId
+            )
+        )
+        saveOrder(objectDir, existing)
+        return existing
+    }
+
+    fun addPrimitiveLook(objectDir: File, name: String, shape: String): List<ObjectLook> {
+        if (!objectDir.exists()) objectDir.mkdirs()
+        val existing = load(objectDir).filter { it.isModel }.toMutableList()
+        val id = UUID.randomUUID().toString()
+        existing.add(
+            ObjectLook(
+                id = id,
+                name = name.trim().ifEmpty { "Фигура ${existing.size + 1}" },
+                fileName = "",
+                modelId = "",
+                primitive = shape.trim().lowercase()
             )
         )
         saveOrder(objectDir, existing)

@@ -1,6 +1,7 @@
 package com.most.youblock
 
 import android.content.res.Configuration
+import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -152,8 +153,17 @@ fun ObjectScriptsEditor(
     var pendingDeleteId by remember { mutableStateOf<String?>(null) }
 
     var showAddLookChoice by remember { mutableStateOf(false) }
+    var show3dLookAddChoice by remember { mutableStateOf(false) }
     var showSpriteLookPicker by remember { mutableStateOf(false) }
     var showModelLookPicker by remember { mutableStateOf(false) }
+    var pendingLookModelUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    var pendingLookShape by remember { mutableStateOf<String?>(null) }
+
+    val pickLookModels = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+        if (uris.isNotEmpty()) {
+            pendingLookModelUris = uris
+        }
+    }
 
     val pickLookImage = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -383,6 +393,9 @@ fun ObjectScriptsEditor(
             menuBlock != null -> menuBlock = null
             showSpriteLookPicker -> showSpriteLookPicker = false
             showModelLookPicker -> showModelLookPicker = false
+            pendingLookModelUris.isNotEmpty() -> pendingLookModelUris = emptyList()
+            pendingLookShape != null -> pendingLookShape = null
+            show3dLookAddChoice -> show3dLookAddChoice = false
             showAddLookChoice -> showAddLookChoice = false
             selectedCategory != null -> selectedCategory = null
             showCategories -> showCategories = false
@@ -602,6 +615,118 @@ fun ObjectScriptsEditor(
                 }
             },
             onDismiss = { showSpriteLookPicker = false }
+        )
+    }
+
+    if (show3dLookAddChoice) {
+        AddObjectDialog(
+            title = LanguageManager.get("looks_add_title"),
+            is3d = true,
+            onFromFiles = {
+                show3dLookAddChoice = false
+                pickLookModels.launch("*/*")
+            },
+            onFromLibrary = {
+                show3dLookAddChoice = false
+                showModelLookPicker = true
+            },
+            onFromGallery = {
+                show3dLookAddChoice = false
+            },
+            onCreateShape = { shape ->
+                show3dLookAddChoice = false
+                pendingLookShape = shape
+            },
+            onDismiss = { show3dLookAddChoice = false }
+        )
+    }
+
+    if (pendingLookModelUris.isNotEmpty()) {
+        val uris = pendingLookModelUris
+        val sDir = sceneDir
+        val objDir = objectDir
+        NameInputDialog(
+            title = LanguageManager.get("new_model_title"),
+            initialName = "",
+            isTaken = { n ->
+                sDir != null && SceneAssetManager.isNameTaken(sDir, SceneAssetManager.TYPE_MODELS, n)
+            },
+            onDismiss = { pendingLookModelUris = emptyList() },
+            onConfirm = { name ->
+                pendingLookModelUris = emptyList()
+                if (sDir == null || objDir == null) {
+                    Toast.makeText(context, LanguageManager.get("looks_add_error"), Toast.LENGTH_SHORT).show()
+                    return@NameInputDialog
+                }
+                scope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        val newModelId = SceneAssetManager.addModel(
+                            context,
+                            sDir,
+                            name,
+                            uris,
+                            SceneAssetManager.TYPE_MODELS
+                        ) ?: return@withContext null
+                        val updatedLooks = ObjectLookStorage.addModelLook(objDir, name, newModelId)
+                        val refreshedModels = SceneAssetManager.load(sDir, SceneAssetManager.TYPE_MODELS)
+                        updatedLooks to refreshedModels
+                    }
+                    if (result != null) {
+                        looks = result.first
+                        sceneModelAssets = result.second
+                        sceneModels = result.second.map { it.name }
+                        looksRefreshTick++
+                        Toast.makeText(context, LanguageManager.get("looks_added"), Toast.LENGTH_SHORT).show()
+                    } else {
+                        Toast.makeText(context, LanguageManager.get("looks_add_error"), Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        )
+    }
+
+    pendingLookShape?.let { shape ->
+        val objDir = objectDir
+        val baseLabel = LanguageManager.get(
+            when (shape) {
+                "circle" -> "shape_name_circle"
+                "triangle" -> "shape_name_triangle"
+                "cylinder" -> "shape_name_cylinder"
+                else -> "shape_name_square"
+            }
+        )
+        val defaultName = remember(shape, looks) {
+            var n = 1
+            while (looks.any { it.name.equals("$baseLabel $n", ignoreCase = true) }) n++
+            "$baseLabel $n"
+        }
+        NameInputDialog(
+            title = LanguageManager.get(
+                when (shape) {
+                    "circle" -> "shape_circle"
+                    "triangle" -> "shape_triangle"
+                    "cylinder" -> "shape_cylinder"
+                    else -> "shape_square"
+                }
+            ),
+            initialName = defaultName,
+            isTaken = { n -> looks.any { it.name.equals(n, ignoreCase = true) } },
+            onDismiss = { pendingLookShape = null },
+            onConfirm = { name ->
+                pendingLookShape = null
+                if (objDir == null) {
+                    Toast.makeText(context, LanguageManager.get("looks_add_error"), Toast.LENGTH_SHORT).show()
+                    return@NameInputDialog
+                }
+                scope.launch {
+                    val updated = withContext(Dispatchers.IO) {
+                        ObjectLookStorage.addPrimitiveLook(objDir, name, shape)
+                    }
+                    looks = updated
+                    looksRefreshTick++
+                    Toast.makeText(context, LanguageManager.get("looks_added"), Toast.LENGTH_SHORT).show()
+                }
+            }
         )
     }
 
@@ -914,7 +1039,7 @@ fun ObjectScriptsEditor(
                 .border(1.dp, borderColor, RoundedCornerShape(16.dp))
                 .clickable {
                     if (activeTab == "looks") {
-                        if (is3d) showModelLookPicker = true else showAddLookChoice = true
+                        if (is3d) show3dLookAddChoice = true else showAddLookChoice = true
                     } else {
                         selectedCategory = null
                         showCategories = true
