@@ -2024,7 +2024,7 @@ class ScriptEngine(
             return
         }
         val cleanName = name.trim().trim('"', '\'')
-        val file = soundFiles.entries.firstOrNull { it.key.equals(cleanName, ignoreCase = true) }?.value
+        val rawFile = soundFiles.entries.firstOrNull { it.key.equals(cleanName, ignoreCase = true) }?.value
             ?: soundFiles.entries.firstOrNull {
                 cleanName.isNotEmpty() &&
                     it.key.substringBeforeLast('.').equals(cleanName.substringBeforeLast('.'), ignoreCase = true)
@@ -2034,28 +2034,30 @@ class ScriptEngine(
             } else {
                 null
             }
-        if (file == null) {
+        if (rawFile == null) {
             GameMenuBridge.lastAudioError = "Звук не найден: $cleanName"
             return
         }
 
-        // На Android отправляем звук в нативный главный поток (ExoPlayer / MediaPlayer)
-        val bridgePlay = GameMenuBridge.onPlaySound
-        if (bridgePlay != null) {
-            bridgePlay(file.file().absolutePath, globalVolume)
+        val ioFile = rawFile.file()
+        if (!ioFile.exists() || ioFile.length() <= 0L) {
+            GameMenuBridge.lastAudioError = "Файл не найден: ${ioFile.name}"
             return
         }
 
+        // Важно: на Android libGDX требует AndroidFileHandle, а не базовый FileHandle,
+        // поэтому всегда получаем дескриптор через Gdx.files.absolute(...).
+        val gdxFile = Gdx.files?.absolute(ioFile.absolutePath) ?: rawFile
+
         cleanupFinishedMusics()
 
-        // Резерв для ПК: libGDX Music -> Sound
         try {
             while (activeMusics.size >= 8) {
                 val oldest = activeMusics.removeAt(0)
                 try { oldest.music.stop() } catch (_: Exception) {}
                 try { oldest.music.dispose() } catch (_: Exception) {}
             }
-            val music = Gdx.audio.newMusic(file)
+            val music = Gdx.audio.newMusic(gdxFile)
             val entry = PlayingMusic(music)
             music.isLooping = false
             music.volume = globalVolume
@@ -2069,8 +2071,8 @@ class ScriptEngine(
         }
 
         try {
-            val key = file.file().absolutePath
-            val sound = loadedSounds.getOrPut(key) { Gdx.audio.newSound(file) }
+            val key = ioFile.absolutePath
+            val sound = loadedSounds.getOrPut(key) { Gdx.audio.newSound(gdxFile) }
             sound.play(globalVolume)
             GameMenuBridge.lastAudioError = null
         } catch (e: Exception) {

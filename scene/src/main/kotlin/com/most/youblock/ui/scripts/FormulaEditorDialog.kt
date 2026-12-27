@@ -124,6 +124,7 @@ fun FormulaEditorDialog(
 
     if (showRgb) {
         RgbColorDialog(
+            isEn = isEn,
             onDismiss = { showRgb = false },
             onInsert = { hex ->
                 insertToken(hex)
@@ -401,29 +402,9 @@ fun FormulaEditorDialog(
                     }
 
                     FormulaTab.FUNCTIONS -> {
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
+                        val functions = if (isEn) {
                             listOf(
                                 "random(" to "random(0, 10)",
-                                "случайное(" to "случайное(0, 10)",
-                                "модуль(" to "модуль()",
-                                "округлить(" to "округлить()",
-                                "вниз(" to "вниз()",
-                                "вверх(" to "вверх()",
-                                "корень(" to "корень()",
-                                "синус(" to "синус()",
-                                "косинус(" to "косинус()",
-                                "тангенс(" to "тангенс()",
-                                "минимум(" to "минимум(a, b)",
-                                "максимум(" to "максимум(a, b)",
-                                "степень(" to "степень(a, b)",
-                                "пи" to "пи",
-                                "и" to " и ",
-                                "или" to " или ",
-                                "не" to "не ",
                                 "abs(" to "abs()",
                                 "round(" to "round()",
                                 "floor(" to "floor()",
@@ -439,7 +420,33 @@ fun FormulaEditorDialog(
                                 "AND" to " AND ",
                                 "OR" to " OR ",
                                 "NOT" to "NOT "
-                            ).forEach { (display, insert) ->
+                            )
+                        } else {
+                            listOf(
+                                "случайное(" to "случайное(0, 10)",
+                                "модуль(" to "модуль()",
+                                "округлить(" to "округлить()",
+                                "вниз(" to "вниз()",
+                                "вверх(" to "вверх()",
+                                "корень(" to "корень()",
+                                "синус(" to "синус()",
+                                "косинус(" to "косинус()",
+                                "тангенс(" to "тангенс()",
+                                "минимум(" to "минимум(a, b)",
+                                "максимум(" to "максимум(a, b)",
+                                "степень(" to "степень(a, b)",
+                                "пи" to "пи",
+                                "и" to " и ",
+                                "или" to " или ",
+                                "не" to "не "
+                            )
+                        }
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            functions.forEach { (display, insert) ->
                                 val value = if (display.endsWith("(")) "$display)" else insert
                                 val back = if (display.endsWith("(")) 1 else 0
                                 FormulaChip(
@@ -520,7 +527,7 @@ fun FormulaEditorDialog(
                         val snippets = if (isEn) {
                             listOf("\"\"", "Hello!", "true", "false", "Scene 1", "this script", "all scripts")
                         } else {
-                            listOf("\"\"", "Привет!", "true", "false", "Сцена 1", "этот скрипт", "все скрипты")
+                            listOf("\"\"", "Привет!", "истина", "ложь", "Сцена 1", "этот скрипт", "все скрипты")
                         }
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -641,14 +648,14 @@ private fun FormulaChip(
 }
 
 @Composable
-private fun RgbColorDialog(onDismiss: () -> Unit, onInsert: (String) -> Unit) {
+private fun RgbColorDialog(isEn: Boolean, onDismiss: () -> Unit, onInsert: (String) -> Unit) {
     var r by remember { mutableStateOf(255f) }
     var g by remember { mutableStateOf(0f) }
     var b by remember { mutableStateOf(0f) }
     val hex = "'#%02x%02x%02x'".format(r.toInt(), g.toInt(), b.toInt())
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("RGB цвет") },
+        title = { Text(if (isEn) "RGB color" else "RGB цвет") },
         text = {
             Column {
                 Box(
@@ -669,10 +676,10 @@ private fun RgbColorDialog(onDismiss: () -> Unit, onInsert: (String) -> Unit) {
             }
         },
         confirmButton = {
-            TextButton(onClick = { onInsert(hex) }) { Text("Вставить") }
+            TextButton(onClick = { onInsert(hex) }) { Text(if (isEn) "Insert" else "Вставить") }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Отмена") }
+            TextButton(onClick = onDismiss) { Text(if (isEn) "Cancel" else "Отмена") }
         }
     )
 }

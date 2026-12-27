@@ -15,6 +15,7 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.Toast
+import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.backends.android.AndroidApplication
 import com.badlogic.gdx.backends.android.AndroidApplicationConfiguration
 import com.badlogic.gdx.files.FileHandle
@@ -96,7 +97,7 @@ class GameActivity : AndroidApplication() {
                         dismissLoadingOverlay(root)
                     }
                 },
-                asyncScenesSupplier = { loadProjectScenes(sceneHandle) },
+                asyncScenesSupplier = { loadProjectScenes(sceneDirFile) },
                 editorMode = editorMode
             ),
             config
@@ -403,8 +404,9 @@ class GameActivity : AndroidApplication() {
     }
 
     /** Все сцены проекта: текущая первая, остальные — для блока «Перейти на сцену». */
-    private fun loadProjectScenes(current: FileHandle?): List<LoadedScene> {
-        if (current == null) return emptyList()
+    private fun loadProjectScenes(currentDir: File?): List<LoadedScene> {
+        if (currentDir == null) return emptyList()
+        val current = Gdx.files?.absolute(currentDir.absolutePath) ?: FileHandle(currentDir)
         val first = SceneLoader.loadScene(current) ?: return emptyList()
         val scenesDir = current.parent()
         if (!scenesDir.isDirectory) return listOf(first)

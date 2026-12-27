@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.backends.android.AndroidApplication
 import com.badlogic.gdx.backends.android.AndroidApplicationConfiguration
 import com.badlogic.gdx.files.FileHandle
@@ -117,7 +118,8 @@ class StandaloneGameActivity : AndroidApplication() {
         val projectsRoot = File(filesDir, EXTRACT_ROOT_DIR)
         val projectDir = File(projectsRoot, EXTRACT_PROJECT_NAME)
         ensureExtracted(projectDir)
-        return SceneLoader.loadAll(FileHandle(projectsRoot))
+        val rootHandle = Gdx.files?.absolute(projectsRoot.absolutePath) ?: FileHandle(projectsRoot)
+        return SceneLoader.loadAll(rootHandle)
     }
 
     private fun ensureExtracted(targetDir: File) {

@@ -3,12 +3,9 @@ package com.most.youblock.player
 import android.content.Context
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
-import android.media.AudioAttributes
-import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import android.text.Editable
 import android.text.TextWatcher
 import android.util.TypedValue
@@ -38,13 +35,6 @@ class StandaloneOverlaysController(
     private var lastVideoPath = ""
     private var running = false
     private var suppressingText = false
-    private val activeAudio = ArrayList<MediaPlayer>()
-    private val audioPaths = HashMap<MediaPlayer, String>()
-    private val lastAudioStartMs = HashMap<String, Long>()
-    private val audioAttrs = AudioAttributes.Builder()
-        .setUsage(AudioAttributes.USAGE_MEDIA)
-        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-        .build()
 
     private val tick = object : Runnable {
         override fun run() {
@@ -53,16 +43,6 @@ class StandaloneOverlaysController(
             syncVideo()
             handler.postDelayed(this, 60L)
         }
-    }
-
-    private val playSoundCb: (String, Float) -> Unit = { path, vol -> handler.post { playNativeAudio(path, vol) } }
-    private val stopSoundsCb: () -> Unit = { handler.post { stopAllNativeAudio() } }
-    private val setVolumeCb: (Float) -> Unit = { vol -> handler.post { setNativeAudioVolume(vol) } }
-
-    init {
-        GameMenuBridge.onPlaySound = playSoundCb
-        GameMenuBridge.onStopSounds = stopSoundsCb
-        GameMenuBridge.onSetVolume = setVolumeCb
     }
 
     fun start() {
@@ -78,10 +58,6 @@ class StandaloneOverlaysController(
 
     fun dispose() {
         stop()
-        if (GameMenuBridge.onPlaySound === playSoundCb) GameMenuBridge.onPlaySound = null
-        if (GameMenuBridge.onStopSounds === stopSoundsCb) GameMenuBridge.onStopSounds = null
-        if (GameMenuBridge.onSetVolume === setVolumeCb) GameMenuBridge.onSetVolume = null
-        stopAllNativeAudio()
         for (v in fieldViews.values) {
             container.removeView(v)
         }
@@ -93,81 +69,6 @@ class StandaloneOverlaysController(
         }
         videoView = null
         GameMenuBridge.clearOverlays()
-    }
-
-    private fun playNativeAudio(filePath: String, volume: Float) {
-        val file = File(filePath)
-        if (!file.exists() || file.length() <= 0L) {
-            GameMenuBridge.lastAudioError = "Файл не найден: ${file.name}"
-            return
-        }
-        val now = SystemClock.elapsedRealtime()
-        val prevMs = lastAudioStartMs[filePath] ?: 0L
-        if (now - prevMs < 100L && audioPaths.values.any { it == filePath }) {
-            return
-        }
-        lastAudioStartMs[filePath] = now
-
-        while (activeAudio.size >= 8) {
-            releaseAudio(activeAudio.removeAt(0))
-        }
-
-        val vol = volume.coerceIn(0f, 1f)
-        val mp = MediaPlayer()
-        try {
-            mp.setAudioAttributes(audioAttrs)
-            try {
-                mp.setDataSource(context, Uri.fromFile(file))
-            } catch (_: Exception) {
-                java.io.FileInputStream(file).use { fis -> mp.setDataSource(fis.fd) }
-            }
-            mp.setVolume(vol, vol)
-            mp.setOnPreparedListener { ready ->
-                try {
-                    ready.start()
-                    GameMenuBridge.lastAudioError = null
-                } catch (e: Exception) {
-                    GameMenuBridge.lastAudioError = "Ошибка звука (${file.name}): ${e.message ?: "start"}"
-                    releaseAudio(ready)
-                }
-            }
-            mp.setOnCompletionListener { done -> releaseAudio(done) }
-            mp.setOnErrorListener { failed, what, extra ->
-                GameMenuBridge.lastAudioError = "Ошибка звука (${file.name}): $what/$extra"
-                releaseAudio(failed)
-                true
-            }
-            activeAudio.add(mp)
-            audioPaths[mp] = filePath
-            mp.prepareAsync()
-        } catch (e: Exception) {
-            GameMenuBridge.lastAudioError = "Ошибка звука (${file.name}): ${e.message ?: e.javaClass.simpleName}"
-            releaseAudio(mp)
-        }
-    }
-
-    private fun setNativeAudioVolume(volume: Float) {
-        val vol = volume.coerceIn(0f, 1f)
-        for (mp in activeAudio) {
-            try { mp.setVolume(vol, vol) } catch (_: Exception) {}
-        }
-    }
-
-    private fun stopAllNativeAudio() {
-        val copy = activeAudio.toList()
-        activeAudio.clear()
-        audioPaths.clear()
-        lastAudioStartMs.clear()
-        for (mp in copy) {
-            releaseAudio(mp)
-        }
-    }
-
-    private fun releaseAudio(mp: MediaPlayer) {
-        activeAudio.remove(mp)
-        audioPaths.remove(mp)
-        try { mp.stop() } catch (_: Exception) {}
-        try { mp.release() } catch (_: Exception) {}
     }
 
     private fun syncTextFields() {
