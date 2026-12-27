@@ -294,6 +294,9 @@ class ScriptEngine(
 ) {
     companion object {
         private const val MAX_STEPS_PER_FRAME = 128
+        private const val MAX_ACTIVE_MUSICS = 8
+        private const val MAX_SAME_SOUND_CONCURRENT = 2
+        private const val MUSIC_START_GRACE_MS = 180L
         private val HAT_TYPES = setOf(
             "when_started", "when_tapped", "when_screen_tapped", "when_screen_held", "when_object_tapped", "when_broadcast", "when_condition", "when_collides"
         )
@@ -305,7 +308,9 @@ class ScriptEngine(
     private val conditionLatch = HashMap<Pair<ObjectRuntimeState, CompiledStack>, Boolean>()
     private val collisionLatch = HashMap<Pair<ObjectRuntimeState, CompiledStack>, Boolean>()
     private class PlayingMusic(
+        val key: String,
         val music: Music,
+        @Volatile var startedAtMs: Long = System.currentTimeMillis(),
         @Volatile var finished: Boolean = false
     )
     private val loadedSounds = HashMap<String, Sound>()
@@ -663,22 +668,28 @@ class ScriptEngine(
                             b.z += sign * overlapZ * 0.5f
                             val relVz = b.vz - a.vz
                             if (relVz * sign < 0f) {
-                                val impulse = -(1f + e) * relVz * 0.5f
+                                val rest = if (e > 0.001f && abs(relVz) > 25f) e else 0f
+                                val impulse = -(1f + rest) * relVz * 0.5f
                                 a.vz -= impulse
                                 b.vz += impulse
                             }
+                            a.vx *= fr; b.vx *= fr
                         }
                         !a.isStaticBody -> {
                             a.z -= sign * overlapZ
                             if (a.vz * sign > 0f) {
                                 a.vz = if (e > 0.001f && abs(a.vz) > 25f) -a.vz * e else 0f
                             }
+                            a.vx *= fr
+                            if (abs(a.vx) < 0.5f) a.vx = 0f
                         }
                         else -> {
                             b.z += sign * overlapZ
                             if (b.vz * sign < 0f) {
                                 b.vz = if (e > 0.001f && abs(b.vz) > 25f) -b.vz * e else 0f
                             }
+                            b.vx *= fr
+                            if (abs(b.vx) < 0.5f) b.vx = 0f
                         }
                     }
                 } else if (overlapX < overlapY) {
@@ -689,21 +700,31 @@ class ScriptEngine(
                             b.x += sign * overlapX * 0.5f
                             val relVx = b.vx - a.vx
                             if (relVx * sign < 0f) {
-                                val impulse = -(1f + if (e > 0.001f) e else 0f) * relVx * 0.5f
+                                val rest = if (e > 0.001f && abs(relVx) > 25f) e else 0f
+                                val impulse = -(1f + rest) * relVx * 0.5f
                                 a.vx -= impulse
                                 b.vx += impulse
                             }
+                            if (is3dMode) { a.vz *= fr; b.vz *= fr }
                         }
                         !a.isStaticBody -> {
                             a.x -= sign * overlapX
                             if (a.vx * sign > 0f) {
                                 a.vx = if (e > 0.001f && abs(a.vx) > 25f) -a.vx * e else 0f
                             }
+                            if (is3dMode) {
+                                a.vz *= fr
+                                if (abs(a.vz) < 0.5f) a.vz = 0f
+                            }
                         }
                         else -> {
                             b.x += sign * overlapX
                             if (b.vx * sign < 0f) {
                                 b.vx = if (e > 0.001f && abs(b.vx) > 25f) -b.vx * e else 0f
+                            }
+                            if (is3dMode) {
+                                b.vz *= fr
+                                if (abs(b.vz) < 0.5f) b.vz = 0f
                             }
                         }
                     }
@@ -715,7 +736,8 @@ class ScriptEngine(
                             b.y += sign * overlapY * 0.5f
                             val relVy = b.vy - a.vy
                             if (relVy * sign < 0f) {
-                                val impulse = -(1f + if (e > 0.001f) e else 0f) * relVy * 0.5f
+                                val rest = if (e > 0.001f && abs(relVy) > 25f) e else 0f
+                                val impulse = -(1f + rest) * relVy * 0.5f
                                 a.vy -= impulse
                                 b.vy += impulse
                             }
@@ -726,13 +748,21 @@ class ScriptEngine(
                             a.y -= sign * overlapY
                             if (a.vy * sign > 0f) a.vy = if (e > 0.001f && abs(a.vy) > 25f) -a.vy * e else 0f
                             a.vx *= fr
-                            if (is3dMode) a.vz *= fr
+                            if (abs(a.vx) < 0.5f) a.vx = 0f
+                            if (is3dMode) {
+                                a.vz *= fr
+                                if (abs(a.vz) < 0.5f) a.vz = 0f
+                            }
                         }
                         else -> {
                             b.y += sign * overlapY
                             if (b.vy * sign < 0f) b.vy = if (e > 0.001f && abs(b.vy) > 25f) -b.vy * e else 0f
                             b.vx *= fr
-                            if (is3dMode) b.vz *= fr
+                            if (abs(b.vx) < 0.5f) b.vx = 0f
+                            if (is3dMode) {
+                                b.vz *= fr
+                                if (abs(b.vz) < 0.5f) b.vz = 0f
+                            }
                         }
                     }
                 }
@@ -1982,10 +2012,12 @@ class ScriptEngine(
     }
 
     private fun cleanupFinishedMusics() {
+        val now = System.currentTimeMillis()
         val it = activeMusics.iterator()
         while (it.hasNext()) {
             val entry = it.next()
-            val done = entry.finished || try { !entry.music.isPlaying } catch (_: Exception) { true }
+            val pastGrace = now - entry.startedAtMs >= MUSIC_START_GRACE_MS
+            val done = entry.finished || (pastGrace && try { !entry.music.isPlaying } catch (_: Exception) { true })
             if (done) {
                 try { entry.music.dispose() } catch (_: Exception) {}
                 it.remove()
@@ -2045,20 +2077,54 @@ class ScriptEngine(
             return
         }
 
+        val key = ioFile.absolutePath
+        val now = System.currentTimeMillis()
+
         // Важно: на Android libGDX требует AndroidFileHandle, а не базовый FileHandle,
         // поэтому всегда получаем дескриптор через Gdx.files.absolute(...).
-        val gdxFile = Gdx.files?.absolute(ioFile.absolutePath) ?: rawFile
+        val gdxFile = Gdx.files?.absolute(key) ?: rawFile
 
         cleanupFinishedMusics()
 
         try {
-            while (activeMusics.size >= 8) {
-                val oldest = activeMusics.removeAt(0)
-                try { oldest.music.stop() } catch (_: Exception) {}
-                try { oldest.music.dispose() } catch (_: Exception) {}
+            // При спаме одним и тем же звуком переиспользуем его же плеер,
+            // чтобы не создавать лишние MediaPlayer и не обрывать основной звук.
+            val sameKeyEntries = activeMusics.filter { it.key == key }
+            if (sameKeyEntries.size >= MAX_SAME_SOUND_CONCURRENT) {
+                val reuse = sameKeyEntries.minByOrNull { it.startedAtMs }
+                if (reuse != null) {
+                    try {
+                        reuse.music.volume = globalVolume
+                        reuse.music.position = 0f
+                        reuse.finished = false
+                        reuse.startedAtMs = now
+                        if (!reuse.music.isPlaying) {
+                            reuse.music.play()
+                        }
+                        GameMenuBridge.lastAudioError = null
+                        return
+                    } catch (_: Exception) {
+                        activeMusics.remove(reuse)
+                        try { reuse.music.stop() } catch (_: Exception) {}
+                        try { reuse.music.dispose() } catch (_: Exception) {}
+                    }
+                }
             }
+
+            // Если все слоты заняты, сначала вытесняем дубликат, а не самый первый (основной) звук.
+            while (activeMusics.size >= MAX_ACTIVE_MUSICS) {
+                val countsByKey = activeMusics.groupingBy { it.key }.eachCount()
+                val dupVictim = activeMusics
+                    .filter { (countsByKey[it.key] ?: 0) > 1 }
+                    .minByOrNull { it.startedAtMs }
+                val victim = dupVictim ?: if (activeMusics.size > 1) activeMusics[1] else activeMusics[0]
+                activeMusics.remove(victim)
+                try { victim.music.stop() } catch (_: Exception) {}
+                try { victim.music.dispose() } catch (_: Exception) {}
+            }
+
             val music = Gdx.audio.newMusic(gdxFile)
-            val entry = PlayingMusic(music)
+            val entry = PlayingMusic(key = key, music = music, startedAtMs = now)
             music.isLooping = false
             music.volume = globalVolume
             music.setOnCompletionListener { entry.finished = true }
@@ -2071,7 +2137,6 @@ class ScriptEngine(
         }
 
         try {
-            val key = ioFile.absolutePath
             val sound = loadedSounds.getOrPut(key) { Gdx.audio.newSound(gdxFile) }
             sound.play(globalVolume)
             GameMenuBridge.lastAudioError = null
