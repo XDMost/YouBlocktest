@@ -119,14 +119,27 @@ fun PocketBrickView(
     onParamClick: ((BrickParamDef) -> Unit)? = null
 ) {
     val bodyFont = FontFamily(Font(R.font.aminahs_bold, FontWeight.Normal))
-    val baseColor = if (isFrozen) Color(0xFF5D6166) else Color(def.category.colorHex)
+    val isDeadStructural = def.shape == BrickShape.CAP_END || def.shape == BrickShape.MID_BRANCH
+    val effectiveDragging = isDragging && !isDeadStructural
+    val effectiveDragHandle = showDragHandle && !isDeadStructural
+    val effectiveParamClick = if (isDeadStructural) null else onParamClick
+    val baseColor = when {
+        isFrozen -> Color(0xFF5D6166)
+        isDeadStructural -> Color(def.category.colorHex).copy(alpha = 0.86f)
+        else -> Color(def.category.colorHex)
+    }
     val borderColor = when {
-        isDragging -> Color(0xFFE4E6DE)
+        effectiveDragging -> Color(0xFFE4E6DE)
         isFrozen -> Color(0xFF45494E)
+        isDeadStructural -> Color(def.category.borderHex).copy(alpha = 0.8f)
         else -> Color(def.category.borderHex)
     }
-    val textColor = if (isFrozen) Color(0xFFD0D4DA) else Color.White
-    val topHighlight = Color.White.copy(alpha = if (isDragging) 0.24f else if (isFrozen) 0.08f else 0.14f)
+    val textColor = when {
+        isFrozen -> Color(0xFFD0D4DA)
+        isDeadStructural -> Color.White.copy(alpha = 0.86f)
+        else -> Color.White
+    }
+    val topHighlight = Color.White.copy(alpha = if (effectiveDragging) 0.24f else if (isFrozen) 0.08f else 0.14f)
 
     val cornerDp: Dp = if (compact) 7.dp else 9.dp
     val tabDepthDp: Dp = if (compact) 5.dp else 6.dp
@@ -166,34 +179,40 @@ fun PocketBrickView(
                     bottomTabOffsetX = shiftPx
                 )
 
-                // Лёгкая объёмная заливка (сверху чуть светлее, как в Pocket Code)
-                val gradient = Brush.verticalGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = if (isDragging) 0.16f else 0.08f),
-                        Color.Transparent,
-                        Color.Black.copy(alpha = 0.14f)
-                    )
-                )
                 drawPath(path = path, color = baseColor)
-                drawPath(path = path, brush = gradient)
+                if (!isDeadStructural) {
+                    // Лёгкая объёмная заливка (сверху чуть светлее, как в Pocket Code)
+                    val gradient = Brush.verticalGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = if (effectiveDragging) 0.16f else 0.08f),
+                            Color.Transparent,
+                            Color.Black.copy(alpha = 0.14f)
+                        )
+                    )
+                    drawPath(path = path, brush = gradient)
+                } else {
+                    drawPath(path = path, color = Color.Black.copy(alpha = 0.08f))
+                }
                 drawPath(
                     path = path,
                     color = borderColor,
                     style = Stroke(
-                        width = if (isDragging) 2.2.dp.toPx() else 1.25.dp.toPx(),
+                        width = if (effectiveDragging) 2.2.dp.toPx() else 1.25.dp.toPx(),
                         join = StrokeJoin.Round
                     )
                 )
 
-                // Декоративный блик на верхнем крае
-                val shineY = (if (def.shape == BrickShape.HAT) hatPx else 0f) + 1.5.dp.toPx()
-                drawLine(
-                    color = topHighlight,
-                    start = Offset(radiusPx, shineY),
-                    end = Offset((size.width - radiusPx).coerceAtLeast(radiusPx), shineY),
-                    strokeWidth = 1.dp.toPx(),
-                    cap = StrokeCap.Round
-                )
+                // Декоративный блик только у интерактивных блоков (у конца цикла/условия бликов нет)
+                if (!isDeadStructural) {
+                    val shineY = (if (def.shape == BrickShape.HAT) hatPx else 0f) + 1.5.dp.toPx()
+                    drawLine(
+                        color = topHighlight,
+                        start = Offset(radiusPx, shineY),
+                        end = Offset((size.width - radiusPx).coerceAtLeast(radiusPx), shineY),
+                        strokeWidth = 1.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                }
             }
             .padding(
                 start = if (compact) 12.dp else 14.dp,
@@ -262,8 +281,8 @@ fun PocketBrickView(
                                         shape = RoundedCornerShape(6.dp)
                                     )
                                     .let { base ->
-                                        if (onParamClick != null && paramDef != null) {
-                                            base.clickable { onParamClick(paramDef) }
+                                        if (effectiveParamClick != null && paramDef != null) {
+                                            base.clickable { effectiveParamClick(paramDef) }
                                         } else {
                                             base
                                         }
@@ -285,7 +304,7 @@ fun PocketBrickView(
                 }
             }
 
-            if (showDragHandle && !compact) {
+            if (effectiveDragHandle && !compact) {
                 Spacer(modifier = Modifier.width(6.dp))
                 Canvas(modifier = Modifier.size(width = 12.dp, height = 16.dp)) {
                     val c = Color.White.copy(alpha = 0.55f)

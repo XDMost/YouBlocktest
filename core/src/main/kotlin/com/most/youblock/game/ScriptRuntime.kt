@@ -218,6 +218,9 @@ data class VariableDisplay(
     var y: Float = 200f,
     var size: Float = 28f,
     var fontName: String = "",
+    var align: String = "center",
+    var colorHex: String = "",
+    var alpha: Float = 1f,
     var visible: Boolean = false
 ) {
     fun displayText(): String = when {
@@ -1359,6 +1362,20 @@ class ScriptEngine(
                     d.value = variables[name] ?: d.value
                     brick.params["x"]?.let { rawX -> d.x = evalNumber(obj, rawX, d.x) }
                     brick.params["y"]?.let { rawY -> d.y = evalNumber(obj, rawY, d.y) }
+                    brick.params["size"]?.takeIf { it.isNotBlank() }?.let { rawS ->
+                        d.size = evalNumber(obj, rawS, d.size).coerceIn(6f, 200f)
+                    }
+                    brick.params["align"]?.takeIf { it.isNotBlank() }?.let { rawA ->
+                        val norm = rawA.trim().lowercase()
+                        if (norm in setOf("left", "center", "right")) d.align = norm
+                    }
+                    brick.params["color"]?.takeIf { it.isNotBlank() }?.let { rawC ->
+                        d.colorHex = rawC.trim().trim('\'', '"')
+                    }
+                    brick.params["alpha"]?.takeIf { it.isNotBlank() }?.let { rawOp ->
+                        val pct = evalNumber(obj, rawOp, 100f).coerceIn(0f, 100f)
+                        d.alpha = (pct / 100f).coerceIn(0f, 1f)
+                    }
                     d.visible = true
                 }
                 fiber.pc++

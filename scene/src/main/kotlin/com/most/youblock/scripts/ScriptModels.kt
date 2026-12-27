@@ -1826,20 +1826,58 @@ object BrickCatalog {
         return null
     }
 
+    fun branchRange(blocks: List<ScriptBlock>, startIndex: Int): IntRange {
+        if (startIndex !in blocks.indices) return startIndex..startIndex
+        val def = byIdMap[blocks[startIndex].typeId] ?: return startIndex..startIndex
+        return when (def.shape) {
+            BrickShape.HAT -> {
+                var end = blocks.lastIndex
+                for (i in (startIndex + 1)..blocks.lastIndex) {
+                    if (byIdMap[blocks[i].typeId]?.shape == BrickShape.HAT) {
+                        end = i - 1
+                        break
+                    }
+                }
+                startIndex..end
+            }
+            BrickShape.CAP_START -> {
+                val matched = findMatchingEndIndex(blocks, startIndex)
+                if (matched != null) {
+                    startIndex..matched
+                } else {
+                    var end = blocks.lastIndex
+                    for (i in (startIndex + 1)..blocks.lastIndex) {
+                        if (byIdMap[blocks[i].typeId]?.shape == BrickShape.HAT) {
+                            end = i - 1
+                            break
+                        }
+                    }
+                    startIndex..end
+                }
+            }
+            else -> startIndex..startIndex
+        }
+    }
+
+    fun removedCountFor(blocks: List<ScriptBlock>, targetId: String): Int {
+        val index = blocks.indexOfFirst { it.id == targetId }
+        if (index < 0) return 0
+        if (isStructural(blocks[index].typeId)) return 0
+        val range = branchRange(blocks, index)
+        return (range.last - range.first + 1).coerceAtLeast(1)
+    }
+
     fun removeWithStructure(blocks: List<ScriptBlock>, targetId: String): List<ScriptBlock> {
         val index = blocks.indexOfFirst { it.id == targetId }
         if (index < 0) return blocks
         val target = blocks[index]
         if (isStructural(target.typeId)) return blocks
         val def = byIdMap[target.typeId] ?: return blocks.filterNot { it.id == targetId }
-        if (def.shape != BrickShape.CAP_START) {
+        if (def.shape != BrickShape.CAP_START && def.shape != BrickShape.HAT) {
             return blocks.filterNot { it.id == targetId }
         }
-        val toRemove = HashSet<Int>()
-        toRemove.add(index)
-        findMatchingElseIndex(blocks, index)?.let { toRemove.add(it) }
-        findMatchingEndIndex(blocks, index)?.let { toRemove.add(it) }
-        return blocks.filterIndexed { i, _ -> i !in toRemove }
+        val range = branchRange(blocks, index)
+        return blocks.filterIndexed { i, _ -> i !in range }
     }
 
     fun duplicateWithStructure(blocks: List<ScriptBlock>, index: Int): List<ScriptBlock> {
@@ -1848,15 +1886,13 @@ object BrickCatalog {
         if (isStructural(cur.typeId)) return blocks
         val def = byIdMap[cur.typeId]
         val updated = blocks.toMutableList()
-        if (def?.shape == BrickShape.CAP_START) {
-            val endIndex = findMatchingEndIndex(blocks, index)
-            if (endIndex != null) {
-                val copies = blocks.subList(index, endIndex + 1).map {
-                    it.copy(id = UUID.randomUUID().toString())
-                }
-                updated.addAll(endIndex + 1, copies)
-                return updated
+        if (def?.shape == BrickShape.CAP_START || def?.shape == BrickShape.HAT) {
+            val range = branchRange(blocks, index)
+            val copies = blocks.subList(range.first, range.last + 1).map {
+                it.copy(id = UUID.randomUUID().toString())
             }
+            updated.addAll(range.last + 1, copies)
+            return updated
         }
         updated.add(index + 1, cur.copy(id = UUID.randomUUID().toString()))
         return updated

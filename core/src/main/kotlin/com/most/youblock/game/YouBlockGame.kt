@@ -4590,9 +4590,20 @@ class YouBlockGame(
                 val prevScaleY = vf.data.scaleY
                 val scale = (v.size / 26f).coerceIn(0.25f, 6f)
                 vf.data.setScale(scale)
-                vf.color = ICON
+                val baseVarColor = try {
+                    val clean = v.colorHex.trim().removePrefix("#")
+                    if (clean.length == 6 || clean.length == 8) Color.valueOf(clean) else ICON
+                } catch (_: Throwable) {
+                    ICON
+                }
+                vf.setColor(baseVarColor.r, baseVarColor.g, baseVarColor.b, baseVarColor.a * v.alpha.coerceIn(0f, 1f))
                 layout.setText(vf, text)
-                vf.draw(batch, text, proj.x - layout.width * 0.5f, proj.y + layout.height * 0.5f)
+                val drawX = when (v.align) {
+                    "left" -> proj.x
+                    "right" -> proj.x - layout.width
+                    else -> proj.x - layout.width * 0.5f
+                }
+                vf.draw(batch, text, drawX, proj.y + layout.height * 0.5f)
                 vf.data.setScale(prevScaleX, prevScaleY)
                 vf.color = Color.WHITE
             }

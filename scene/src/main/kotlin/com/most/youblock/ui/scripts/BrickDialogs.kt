@@ -457,6 +457,7 @@ fun BrickActionMenuDialog(
     structuralHint: String? = null,
     elseToggleLabel: String? = null,
     onToggleElse: (() -> Unit)? = null,
+    onEditVarStyle: (() -> Unit)? = null,
     onToggleFreeze: () -> Unit,
     onEditParams: () -> Unit,
     onDuplicate: () -> Unit,
@@ -513,6 +514,17 @@ fun BrickActionMenuDialog(
                         modifier = Modifier.testTag("brick_menu_edit")
                     ) {
                         Text("f(x)", color = Color.White, fontSize = 11.sp, fontFamily = titleFont)
+                    }
+                }
+
+                if (onEditVarStyle != null) {
+                    MenuActionRow(
+                        label = if (isEn) "Variable style" else "Стиль переменной",
+                        accent = Color(BrickCategory.DATA.colorHex),
+                        onClick = onEditVarStyle,
+                        modifier = Modifier.testTag("brick_menu_var_style")
+                    ) {
+                        Text("tT", color = Color.White, fontSize = 13.sp, fontFamily = titleFont)
                     }
                 }
 
@@ -650,13 +662,34 @@ fun BrickEditDialog(
     val bodyFont = FontFamily(Font(R.font.aminahs_bold, FontWeight.Normal))
     val draft = remember(block.id) {
         mutableStateMapOf<String, String>().apply {
+            putAll(block.params)
             for (p in def.params) {
-                put(p.key, block.valueOf(p.key))
+                if (!containsKey(p.key)) put(p.key, block.valueOf(p.key))
             }
         }
     }
     var formulaParam by remember { mutableStateOf<BrickParamDef?>(null) }
     var pickerParam by remember { mutableStateOf<BrickParamDef?>(null) }
+    var showVarStyle by remember { mutableStateOf(false) }
+
+    if (showVarStyle) {
+        VariableStyleDialog(
+            isEn = isEn,
+            initialSample = draft["name"]?.takeIf { it.isNotBlank() } ?: "555",
+            initialSize = draft["size"]?.toIntOrNull() ?: 28,
+            initialAlign = draft["align"] ?: "center",
+            initialColorHex = draft["color"] ?: "#E4E6DE",
+            initialOpacity = draft["alpha"]?.toIntOrNull() ?: 100,
+            onConfirm = { sizePx, alignVal, colorHexVal, opacityPct ->
+                draft["size"] = sizePx.toString()
+                draft["align"] = alignVal
+                draft["color"] = colorHexVal
+                draft["alpha"] = opacityPct.toString()
+                showVarStyle = false
+            },
+            onDismiss = { showVarStyle = false }
+        )
+    }
 
     pickerParam?.let { p ->
         ParamPickerDialog(
@@ -687,6 +720,9 @@ fun BrickEditDialog(
             isEn = isEn,
             variables = pickerData.variables,
             choices = p.choices(isEn),
+            previewBlock = block.copy(params = draft.toMap()),
+            previewDef = def,
+            previewParamKey = p.key,
             onConfirm = { value ->
                 draft[p.key] = value
                 formulaParam = null
@@ -814,6 +850,16 @@ fun BrickEditDialog(
                                     }
                                 }
                             }
+                        }
+                    }
+                    if (def.typeId == "show_var") {
+                        MenuActionRow(
+                            label = if (isEn) "Variable style" else "Стиль переменной",
+                            accent = Color(BrickCategory.DATA.colorHex),
+                            onClick = { showVarStyle = true },
+                            modifier = Modifier.testTag("brick_edit_var_style")
+                        ) {
+                            Text("tT", color = Color.White, fontSize = 13.sp, fontFamily = titleFont)
                         }
                     }
                 }
