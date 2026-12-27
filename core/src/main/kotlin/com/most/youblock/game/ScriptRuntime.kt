@@ -450,6 +450,33 @@ class ScriptEngine(
 
     // Состояние касания экрана для блоков «При нажатии на экран» и «При зажатии»
     private var pressTime = 0f
+    private var timerSec = 0f
+    private var touchWorldX = 0f
+    private var touchWorldY = 0f
+    private var touchActive = false
+    private var lastWorldW = 1f
+    private var lastWorldH = 1f
+
+    /** Точка касания в мировых координатах, выставляется игрой каждый кадр. */
+    fun setTouchWorld(x: Float, y: Float, active: Boolean) {
+        touchWorldX = x
+        touchWorldY = y
+        touchActive = active
+    }
+
+    private fun touchesObject(obj: ObjectRuntimeState): Boolean =
+        touchActive && obj.visible && obj.containsPoint2d(touchWorldX, touchWorldY)
+
+    private fun touchesEdge(obj: ObjectRuntimeState): Boolean {
+        val halfW = obj.baseWidth * obj.scalePercent / 200f
+        val halfH = obj.baseHeight * obj.scalePercent / 200f
+        val left = -lastWorldW / 2f
+        val right = lastWorldW / 2f
+        val bottom = -lastWorldH / 2f
+        val top = lastWorldH / 2f
+        return obj.x - halfW <= left || obj.x + halfW >= right ||
+            obj.y - halfH <= bottom || obj.y + halfH >= top
+    }
     private val firedHolds = HashSet<Any>()
 
     private fun pollScreenInput(dt: Float) {
@@ -480,6 +507,9 @@ class ScriptEngine(
 
     fun update(delta: Float, worldW: Float, worldH: Float) {
         pollScreenInput(delta)
+        timerSec += delta
+        lastWorldW = worldW
+        lastWorldH = worldH
         if (disposed) return
         if (!started) start()
 
@@ -2038,6 +2068,9 @@ class ScriptEngine(
         }
     }
 
+    private fun calendarValue(field: Int, plus: Int = 0): FormulaEngine.Value =
+        FormulaEngine.Value.Num((java.util.Calendar.getInstance().get(field) + plus).toDouble())
+
     private fun resolveFormulaValue(obj: ObjectRuntimeState, key: String): FormulaEngine.Value? {
         return when (key.lowercase()) {
             "x" -> FormulaEngine.Value.Num(obj.x.toDouble())
@@ -2046,6 +2079,45 @@ class ScriptEngine(
             "size", "размер" -> FormulaEngine.Value.Num(obj.scalePercent.toDouble())
             "dir", "direction", "направление" -> FormulaEngine.Value.Num(obj.directionDeg.toDouble())
             "layer", "слой" -> FormulaEngine.Value.Num(obj.layer.toDouble())
+            // Свойства объекта
+            "имя_объекта", "object_name" -> FormulaEngine.Value.Str(obj.name)
+            "прозрачность", "transparency" -> FormulaEngine.Value.Num(obj.transparencyPercent.toDouble())
+            "ширина", "width" -> FormulaEngine.Value.Num((obj.baseWidth * obj.scalePercent / 100f).toDouble())
+            "высота", "height" -> FormulaEngine.Value.Num((obj.baseHeight * obj.scalePercent / 100f).toDouble())
+            "номер_образа", "look_number" -> FormulaEngine.Value.Num((obj.lookIndex + 1).toDouble())
+            "координата_x" -> FormulaEngine.Value.Num(obj.x.toDouble())
+            "координата_y" -> FormulaEngine.Value.Num(obj.y.toDouble())
+            "скорость_по_оси_x", "speed_x" -> FormulaEngine.Value.Num(obj.vx.toDouble())
+            "скорость_по_оси_y", "speed_y" -> FormulaEngine.Value.Num(obj.vy.toDouble())
+            // Датчики
+            "ширина_экрана", "screen_width" -> FormulaEngine.Value.Num(Gdx.graphics.width.toDouble())
+            "высота_экрана", "screen_height" -> FormulaEngine.Value.Num(Gdx.graphics.height.toDouble())
+            "fps" -> FormulaEngine.Value.Num(Gdx.graphics.framesPerSecond.toDouble())
+            "касается_экрана", "touching" -> FormulaEngine.Value.Num(if (Gdx.input.isTouched) 1.0 else 0.0)
+            "касание_к_экрану_по_x", "touch_x" -> FormulaEngine.Value.Num(Gdx.input.x.toDouble())
+            "касание_к_экрану_по_y", "touch_y" -> FormulaEngine.Value.Num(Gdx.input.y.toDouble())
+            "количество_касаний", "touch_count" -> {
+                var n = 0
+                for (i in 0 until Gdx.input.maxPointers) if (Gdx.input.isTouched(i)) n++
+                FormulaEngine.Value.Num(n.toDouble())
+            }
+            "таймер", "timer" -> FormulaEngine.Value.Num(timerSec.toDouble())
+            "час", "hour" -> calendarValue(java.util.Calendar.HOUR_OF_DAY)
+            "минута", "minute" -> calendarValue(java.util.Calendar.MINUTE)
+            "секунда", "second" -> calendarValue(java.util.Calendar.SECOND)
+            "день", "day" -> calendarValue(java.util.Calendar.DAY_OF_MONTH)
+            "месяц", "month" -> calendarValue(java.util.Calendar.MONTH, 1)
+            "год", "year" -> calendarValue(java.util.Calendar.YEAR)
+            "день_недели", "weekday" -> calendarValue(java.util.Calendar.DAY_OF_WEEK)
+            // Логические константы
+            "касается_объекта", "touches_object" -> FormulaEngine.Value.Num(if (touchesObject(obj)) 1.0 else 0.0)
+            "касается_пальца", "touches_finger" -> FormulaEngine.Value.Num(if (touchesObject(obj)) 1.0 else 0.0)
+            "касается_края_экрана", "touches_edge" -> FormulaEngine.Value.Num(if (touchesEdge(obj)) 1.0 else 0.0)
+            "ускорение_по_оси_x", "accel_x" -> FormulaEngine.Value.Num(Gdx.input.accelerometerX.toDouble())
+            "ускорение_по_оси_y", "accel_y" -> FormulaEngine.Value.Num(Gdx.input.accelerometerY.toDouble())
+            "ускорение_по_оси_z", "accel_z" -> FormulaEngine.Value.Num(Gdx.input.accelerometerZ.toDouble())
+            "истина", "true" -> FormulaEngine.Value.Num(1.0)
+            "ложь", "false" -> FormulaEngine.Value.Num(0.0)
             else -> {
                 val raw = variables[key] ?: variables.entries.firstOrNull { it.key.equals(key, ignoreCase = true) }?.value ?: return null
                 val asNum = raw.replace(',', '.').toDoubleOrNull()

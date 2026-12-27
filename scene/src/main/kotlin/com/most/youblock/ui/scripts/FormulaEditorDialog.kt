@@ -423,9 +423,23 @@ fun FormulaEditorDialog(
                             fontFamily = bodyFont
                         )
                         val props = if (isEn) {
-                            listOf("x", "y", "z", "size", "direction")
+                            listOf(
+                                "x", "y", "z", "size", "direction", "width", "height", "transparency",
+                                "object_name", "look_number", "speed_x", "speed_y",
+                                "screen_width", "screen_height", "fps", "touching", "touch_x", "touch_y",
+                                "touch_count", "timer", "hour", "minute", "second", "day", "month", "year", "weekday",
+                                "true", "false", "touches_object", "touches_finger", "touches_edge", "accel_x", "accel_y", "accel_z"
+                            )
                         } else {
-                            listOf("x", "y", "z", "размер", "направление")
+                            listOf(
+                                "x", "y", "z", "размер", "направление", "ширина", "высота", "прозрачность",
+                                "имя_объекта", "номер_образа", "скорость_по_оси_x", "скорость_по_оси_y",
+                                "ширина_экрана", "высота_экрана", "fps", "касается_экрана",
+                                "касание_к_экрану_по_x", "касание_к_экрану_по_y", "количество_касаний",
+                                "таймер", "час", "минута", "секунда", "день", "месяц", "год", "день_недели",
+                                "истина", "ложь", "касается_объекта", "касается_пальца", "касается_края_экрана",
+                                "ускорение_по_оси_x", "ускорение_по_оси_y", "ускорение_по_оси_z"
+                            )
                         }
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),

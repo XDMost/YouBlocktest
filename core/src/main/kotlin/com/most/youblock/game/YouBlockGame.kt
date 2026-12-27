@@ -472,6 +472,7 @@ class YouBlockGame(
                     if (!joystickConsumed && !camRotatedByTouch && Gdx.input.justTouched()) {
                         handleScriptTap(r, Gdx.input.x.toFloat(), Gdx.input.y.toFloat())
                     }
+                    pushTouchWorld(r)
                     r.scriptEngine.update(dt, worldW, worldH)
                     processPendingModelOps(r)
                     syncPbrVisibility(r)
@@ -559,6 +560,7 @@ class YouBlockGame(
             if (!uiHandled && !freeCamera && !menuOpen && !joystickConsumed && !camRotatedByTouch && Gdx.input.justTouched()) {
                 handleScriptTap(r, Gdx.input.x.toFloat(), Gdx.input.y.toFloat())
             }
+            pushTouchWorld(r)
             r.scriptEngine.update(Gdx.graphics.deltaTime, worldW, worldH)
             processPendingModelOps(r)
             syncPbrVisibility(r)
@@ -3427,6 +3429,26 @@ class YouBlockGame(
             index = targetIdx
             startAsyncLoad(list[index], null, null)
         }
+    }
+
+    private fun pushTouchWorld(r: SceneRender) {
+        if (!Gdx.input.isTouched) {
+            r.scriptEngine.setTouchWorld(0f, 0f, false)
+            return
+        }
+        val ray = camera.getPickRay(Gdx.input.x.toFloat(), Gdx.input.y.toFloat())
+        if (abs(ray.direction.z) > 0.0001f) {
+            val t = -ray.origin.z / ray.direction.z
+            if (t > 0f) {
+                r.scriptEngine.setTouchWorld(
+                    ray.origin.x + ray.direction.x * t,
+                    ray.origin.y + ray.direction.y * t,
+                    true
+                )
+                return
+            }
+        }
+        r.scriptEngine.setTouchWorld(0f, 0f, false)
     }
 
     private fun handleScriptTap(r: SceneRender, screenX: Float, screenY: Float) {
