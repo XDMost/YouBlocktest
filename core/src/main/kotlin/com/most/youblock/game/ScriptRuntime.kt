@@ -624,6 +624,7 @@ class ScriptEngine(
         if (!anyDynamic) return
 
         // Парное разрешение столкновений: треугольные меш-коллайдеры для 3D-карт + AABB для боксов
+        val resolvedAgainstMesh = HashSet<ObjectRuntimeState>()
         for (i in objects.indices) {
             val a = objects[i]
             if (!a.physicsEnabled || !a.visible) continue
@@ -640,7 +641,8 @@ class ScriptEngine(
                     }
                     if (staticMeshBody != null) {
                         val dynamicBody = if (staticMeshBody === a) b else a
-                        resolveDynamicVsStaticMesh(dynamicBody, staticMeshBody, dt)
+                        val useCurrentAsPrev = !resolvedAgainstMesh.add(dynamicBody)
+                        resolveDynamicVsStaticMesh(dynamicBody, staticMeshBody, dt, useCurrentAsPrev)
                         continue
                     }
                 }
@@ -660,7 +662,12 @@ class ScriptEngine(
                 val e = maxOf(a.bounce, b.bounce).coerceIn(0f, 1f)
                 val fr = (1f - maxOf(a.friction, b.friction).coerceIn(0f, 1f) * dt * 8f).coerceIn(0f, 1f)
 
-                if (is3dMode && overlapZ < overlapX && overlapZ < overlapY) {
+                val landingOnStaticTop = is3dMode && (
+                    (!a.isStaticBody && b.isStaticBody && a.vy <= 0f && a.prevY - a.currentHeight() * 0.5f >= b.y + b.currentHeight() * 0.5f - 14f) ||
+                        (!b.isStaticBody && a.isStaticBody && b.vy <= 0f && b.prevY - b.currentHeight() * 0.5f >= a.y + a.currentHeight() * 0.5f - 14f)
+                    )
+
+                if (!landingOnStaticTop && is3dMode && overlapZ < overlapX && overlapZ < overlapY) {
                     val sign = if (dz >= 0f) 1f else -1f
                     when {
                         !a.isStaticBody && !b.isStaticBody -> {
@@ -692,7 +699,7 @@ class ScriptEngine(
                             if (abs(b.vx) < 0.5f) b.vx = 0f
                         }
                     }
-                } else if (overlapX < overlapY) {
+                } else if (!landingOnStaticTop && overlapX < overlapY) {
                     val sign = if (dx >= 0f) 1f else -1f
                     when {
                         !a.isStaticBody && !b.isStaticBody -> {
@@ -773,7 +780,8 @@ class ScriptEngine(
     private fun resolveDynamicVsStaticMesh(
         dyn: ObjectRuntimeState,
         stat: ObjectRuntimeState,
-        dt: Float
+        dt: Float,
+        useCurrentAsPrev: Boolean = false
     ) {
         val collider = stat.meshCollider ?: return
         stat.colliderTransform(tmpColliderMat)
@@ -785,9 +793,9 @@ class ScriptEngine(
 
         val resolved = collider.resolveDynamicBox(
             transform = tmpColliderMat,
-            prevX = dyn.prevX,
-            prevY = dyn.prevY,
-            prevZ = dyn.prevZ,
+            prevX = if (useCurrentAsPrev) dyn.x else dyn.prevX,
+            prevY = if (useCurrentAsPrev) dyn.y else dyn.prevY,
+            prevZ = if (useCurrentAsPrev) dyn.z else dyn.prevZ,
             curX = dyn.x,
             curY = dyn.y,
             curZ = dyn.z,

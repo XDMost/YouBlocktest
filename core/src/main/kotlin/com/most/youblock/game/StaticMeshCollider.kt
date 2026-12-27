@@ -291,18 +291,32 @@ class StaticMeshCollider(
                 val floorHit = findBestContact(
                     transform, safeX, safeY, safeZ, x, y, z, ehx, ehy, ehz, mode = CONTACT_VERTICAL
                 ) ?: break
-                x += floorHit.pushX
-                y += floorHit.pushY
-                z += floorHit.pushZ
-                val vn = outVx * floorHit.nx + outVy * floorHit.ny + outVz * floorHit.nz
-                if (vn < 0f) {
-                    val rest = if (e <= 0.001f || (floorHit.ny > 0.45f && abs(vn) <= 28f)) 0f else e
-                    outVx -= (1f + rest) * vn * floorHit.nx
-                    outVy -= (1f + rest) * vn * floorHit.ny
-                    outVz -= (1f + rest) * vn * floorHit.nz
-                    if (floorHit.ny > 0.45f) {
-                        outVx *= fr
-                        outVz *= fr
+                val isWalkableFloor = floorHit.ny > 0.55f
+                if (isWalkableFloor && e <= 0.001f) {
+                    // На полу и верхних рёбрах коробок при нулевой упругости выталкиваем только вверх,
+                    // чтобы падение на край объекта никогда не отбрасывало игрока вбок или назад.
+                    if (floorHit.pushY > 0f) {
+                        y += floorHit.pushY
+                    }
+                    if (outVy < 0f) outVy = 0f
+                    outVx *= fr
+                    outVz *= fr
+                    if (abs(outVx) < 0.5f) outVx = 0f
+                    if (abs(outVz) < 0.5f) outVz = 0f
+                } else {
+                    x += floorHit.pushX
+                    y += floorHit.pushY
+                    z += floorHit.pushZ
+                    val vn = outVx * floorHit.nx + outVy * floorHit.ny + outVz * floorHit.nz
+                    if (vn < 0f) {
+                        val rest = if (e <= 0.001f || (floorHit.ny > 0.45f && abs(vn) <= 28f)) 0f else e
+                        outVx -= (1f + rest) * vn * floorHit.nx
+                        outVy -= (1f + rest) * vn * floorHit.ny
+                        outVz -= (1f + rest) * vn * floorHit.nz
+                        if (floorHit.ny > 0.45f) {
+                            outVx *= fr
+                            outVz *= fr
+                        }
                     }
                 }
                 if (abs(floorHit.pushY) < 0.02f && abs(floorHit.pushX) < 0.02f && abs(floorHit.pushZ) < 0.02f) break
@@ -310,15 +324,27 @@ class StaticMeshCollider(
 
             // 2. Затем стены и боковые грани коробок (без отбрасывания назад при нулевой упругости)
             val maxWallPush = min(ehx, ehz) * 0.65f
+            val stepMoveX = x - safeX
+            val stepMoveZ = z - safeZ
             for (iter in 0 until 4) {
                 val wallHit = findBestContact(
                     transform, safeX, safeY, safeZ, x, y, z, ehx, ehy, ehz, mode = CONTACT_WALL
                 ) ?: break
                 var px = wallHit.pushX
                 var pz = wallHit.pushZ
+                val hLen = sqrt(wallHit.nx * wallHit.nx + wallHit.nz * wallHit.nz)
+                val hnx = if (hLen > 0.0001f) wallHit.nx / hLen else 0f
+                val hnz = if (hLen > 0.0001f) wallHit.nz / hLen else 0f
+
                 val pLen = sqrt(px * px + pz * pz)
-                if (pLen > maxWallPush && pLen > 0.0001f) {
-                    val sClamp = maxWallPush / pLen
+                val localMaxPush = if (e <= 0.001f && hLen > 0.0001f) {
+                    val movedIntoWall = (-(stepMoveX * hnx + stepMoveZ * hnz)).coerceAtLeast(0f)
+                    min(maxWallPush, maxOf(movedIntoWall + 2.5f, min(ehx, ehz) * 0.12f))
+                } else {
+                    maxWallPush
+                }
+                if (pLen > localMaxPush && pLen > 0.0001f) {
+                    val sClamp = localMaxPush / pLen
                     px *= sClamp
                     pz *= sClamp
                 }
@@ -326,10 +352,7 @@ class StaticMeshCollider(
                 z += pz
 
                 // Нормализуем горизонтальную нормаль стены и гасим скорость В СТОРОНУ стены
-                val hLen = sqrt(wallHit.nx * wallHit.nx + wallHit.nz * wallHit.nz)
                 if (hLen > 0.0001f) {
-                    val hnx = wallHit.nx / hLen
-                    val hnz = wallHit.nz / hLen
                     val vn = outVx * hnx + outVz * hnz
                     if (vn < 0f) {
                         val rest = if (e > 0.001f && abs(vn) > 25f) e else 0f
@@ -352,11 +375,16 @@ class StaticMeshCollider(
                 transform, safeX, safeY, safeZ, x, y, z, ehx, ehy, ehz, mode = CONTACT_VERTICAL
             )
             if (settleHit != null) {
-                x += settleHit.pushX
-                y += settleHit.pushY
-                z += settleHit.pushZ
-                if (settleHit.ny > 0.45f && outVy < 0f) outVy = 0f
-                if (settleHit.ny < -0.45f && outVy > 0f) outVy = 0f
+                if (settleHit.ny > 0.55f && e <= 0.001f) {
+                    y += settleHit.pushY
+                    if (outVy < 0f) outVy = 0f
+                } else {
+                    x += settleHit.pushX
+                    y += settleHit.pushY
+                    z += settleHit.pushZ
+                    if (settleHit.ny > 0.45f && outVy < 0f) outVy = 0f
+                    if (settleHit.ny < -0.45f && outVy > 0f) outVy = 0f
+                }
             }
         }
 
@@ -518,7 +546,7 @@ class StaticMeshCollider(
                                 val refSide = dnx * (toRefX * invHx) + dny * (toRefY * invHy) + dnz * (toRefZ * invHz)
                                 if (refSide < -0.1f) {
                                     dnx = -dnx; dny = -dny; dnz = -dnz
-                                    penNorm = (1f + dist).coerceAtMost(1.0f)
+                                    penNorm = dist.coerceAtMost(0.55f)
                                 }
                             }
                         }
@@ -553,7 +581,11 @@ class StaticMeshCollider(
 
                     val isFloorOrCeil = abs(wny) > 0.55f
                     if (mode == CONTACT_VERTICAL && !isFloorOrCeil) continue
-                    if (mode == CONTACT_WALL && isFloorOrCeil) continue
+                    if (mode == CONTACT_WALL) {
+                        if (isFloorOrCeil) continue
+                        // Контакты в нижней части эллипсоида (край коробки/ступенька при прыжке) не считаем стеной
+                        if (qy < -0.55f && wny > 0.1f) continue
+                    }
 
                     // Ограничиваем разовый сдвиг, чтобы стыки и углы никогда не отбрасывали игрока от стены
                     val clampedPen = penNorm.coerceIn(0f, 1.0f)

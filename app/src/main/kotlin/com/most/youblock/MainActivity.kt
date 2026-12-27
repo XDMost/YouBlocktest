@@ -727,18 +727,20 @@ class MainActivity : ComponentActivity() {
 val ProjectDataSaver = androidx.compose.runtime.saveable.Saver<ProjectData?, Any>(
     save = { data ->
         if (data == null) null
-        else listOf(data.id, data.name, data.pocketName, data.isVertical, data.iconUri ?: "", data.createdAt)
+        else listOf(data.id, data.name, data.pocketName, data.isVertical, data.iconUri ?: "", data.createdAt, data.updatedAt)
     },
     restore = { saved ->
         @Suppress("UNCHECKED_CAST")
         val list = saved as List<Any>
+        val createdAt = list[5] as Long
         ProjectData(
             id = list[0] as String,
             name = list[1] as String,
             pocketName = list[2] as String,
             isVertical = list[3] as Boolean,
             iconUri = (list[4] as String).ifBlank { null },
-            createdAt = list[5] as Long
+            createdAt = createdAt,
+            updatedAt = (list.getOrNull(6) as? Long) ?: createdAt
         )
     }
 )

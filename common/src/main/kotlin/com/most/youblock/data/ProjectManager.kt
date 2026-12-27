@@ -16,7 +16,8 @@ data class ProjectData(
     val pocketName: String,
     val isVertical: Boolean,
     val iconUri: String?,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = createdAt
 )
 
 data class SceneData(
@@ -226,19 +227,39 @@ object ProjectManager {
         return "$base $i"
     }
 
+    private fun latestModifiedTime(dir: File): Long {
+        return try {
+            dir.walkTopDown()
+                .maxDepth(4)
+                .filter { !it.name.endsWith(TMP_SUFFIX) }
+                .maxOfOrNull { it.lastModified() } ?: dir.lastModified()
+        } catch (_: Exception) {
+            dir.lastModified()
+        }
+    }
+
+    fun touchProject(projectId: String, now: Long = System.currentTimeMillis()) {
+        val dir = findProjectDir(projectId) ?: return
+        updateMeta(dir, PROJECT_META) { it.put("updatedAt", now) }
+    }
+
     fun loadProjects(context: Context): List<ProjectData> {
         val dirs = getRootDir().listFiles { f -> f.isDirectory } ?: return emptyList()
         return dirs.mapNotNull { dir ->
             val obj = readMeta(dir, PROJECT_META) ?: return@mapNotNull null
+            val createdAt = obj.optLong("createdAt", dir.lastModified())
+            val storedUpdatedAt = obj.optLong("updatedAt", createdAt)
+            val effectiveUpdatedAt = maxOf(storedUpdatedAt, latestModifiedTime(dir))
             ProjectData(
                 id = obj.optString("id", dir.name),
                 name = obj.optString("name", dir.name),
                 pocketName = obj.optString("pocketName", "com.example.myapp"),
                 isVertical = obj.optBoolean("isVertical", true),
                 iconUri = resolveIcon(dir),
-                createdAt = obj.optLong("createdAt", dir.lastModified())
+                createdAt = createdAt,
+                updatedAt = effectiveUpdatedAt
             )
-        }.sortedBy { it.createdAt }
+        }.sortedByDescending { it.updatedAt }
     }
 
     fun saveProject(context: Context, project: ProjectData, sourceImageUri: Uri?): Boolean {
@@ -256,13 +277,17 @@ object ProjectManager {
             put("pocketName", project.pocketName)
             put("isVertical", project.isVertical)
             put("createdAt", project.createdAt)
+            put("updatedAt", project.updatedAt)
         })
     }
 
     fun renameProject(context: Context, projectId: String, newName: String): Boolean {
         if (isProjectNameTaken(newName, projectId)) return false
         val dir = findProjectDir(projectId) ?: return false
-        return updateMeta(dir, PROJECT_META) { it.put("name", newName) }
+        return updateMeta(dir, PROJECT_META) {
+            it.put("name", newName)
+            it.put("updatedAt", System.currentTimeMillis())
+        }
     }
 
     fun updateProjectOptions(
@@ -278,6 +303,7 @@ object ProjectManager {
             it.put("name", name)
             it.put("pocketName", pocketName)
             it.put("isVertical", isVertical)
+            it.put("updatedAt", System.currentTimeMillis())
         }
     }
 
@@ -299,6 +325,7 @@ object ProjectManager {
                     return false
                 }
             }
+            updateMeta(dir, PROJECT_META) { it.put("updatedAt", System.currentTimeMillis()) }
             true
         } catch (e: Exception) {
             Log.e(TAG, "Error updating project icon", e)
@@ -309,7 +336,9 @@ object ProjectManager {
     fun removeProjectIcon(projectId: String): Boolean {
         val dir = findProjectDir(projectId) ?: return false
         val icon = File(dir, ICON_FILE)
-        return !icon.exists() || icon.delete()
+        val ok = !icon.exists() || icon.delete()
+        if (ok) updateMeta(dir, PROJECT_META) { it.put("updatedAt", System.currentTimeMillis()) }
+        return ok
     }
 
     fun deleteProject(context: Context, projectId: String): Boolean {
@@ -324,10 +353,12 @@ object ProjectManager {
         val dst = uniqueDir(root, finalName)
         return try {
             src.copyRecursively(dst, overwrite = false)
+            val now = System.currentTimeMillis()
             updateMeta(dst, PROJECT_META) {
                 it.put("id", UUID.randomUUID().toString())
                 it.put("name", finalName)
-                it.put("createdAt", System.currentTimeMillis())
+                it.put("createdAt", now)
+                it.put("updatedAt", now)
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error copying project", e)
@@ -360,6 +391,7 @@ object ProjectManager {
                 put("pocketName", pocketName)
                 put("isVertical", isVertical)
                 put("createdAt", createdAt)
+                put("updatedAt", createdAt)
             }
             if (!writeMeta(dst, PROJECT_META, updated)) {
                 deleteDirSafely(dst, root)
@@ -371,7 +403,8 @@ object ProjectManager {
                 pocketName = pocketName,
                 isVertical = isVertical,
                 iconUri = resolveIcon(dst),
-                createdAt = createdAt
+                createdAt = createdAt,
+                updatedAt = createdAt
             )
         } catch (e: Exception) {
             Log.e(TAG, "Error importing project", e)
@@ -414,12 +447,14 @@ object ProjectManager {
         }
         sourceImageUri?.let { copyIcon(context, it, dir) }
 
-        return writeMeta(dir, SCENE_META, JSONObject().apply {
+        val ok = writeMeta(dir, SCENE_META, JSONObject().apply {
             put("id", scene.id)
             put("name", scene.name)
             put("note", scene.note)
             put("createdAt", scene.createdAt)
         })
+        if (ok) updateMeta(project, PROJECT_META) { it.put("updatedAt", System.currentTimeMillis()) }
+        return ok
     }
 
     fun getSceneDir(projectId: String, sceneId: String): File? = findSceneDir(projectId, sceneId)
@@ -431,13 +466,17 @@ object ProjectManager {
 
     fun setSceneMode(projectId: String, sceneId: String, mode: String): Boolean {
         val dir = findSceneDir(projectId, sceneId) ?: return false
-        return updateMeta(dir, SCENE_META) { it.put("mode", mode) }
+        val ok = updateMeta(dir, SCENE_META) { it.put("mode", mode) }
+        if (ok) touchProject(projectId)
+        return ok
     }
 
     fun renameScene(context: Context, projectId: String, sceneId: String, newName: String): Boolean {
         if (isSceneNameTaken(projectId, newName, sceneId)) return false
         val dir = findSceneDir(projectId, sceneId) ?: return false
-        return updateMeta(dir, SCENE_META) { it.put("name", newName) }
+        val ok = updateMeta(dir, SCENE_META) { it.put("name", newName) }
+        if (ok) touchProject(projectId)
+        return ok
     }
 
     fun updateSceneOptions(
@@ -449,16 +488,20 @@ object ProjectManager {
     ): Boolean {
         if (isSceneNameTaken(projectId, name, sceneId)) return false
         val dir = findSceneDir(projectId, sceneId) ?: return false
-        return updateMeta(dir, SCENE_META) {
+        val ok = updateMeta(dir, SCENE_META) {
             it.put("name", name)
             it.put("note", note)
         }
+        if (ok) touchProject(projectId)
+        return ok
     }
 
     fun deleteScene(context: Context, projectId: String, sceneId: String): Boolean {
         val dir = findSceneDir(projectId, sceneId) ?: return false
         val project = findProjectDir(projectId) ?: return false
-        return deleteDirSafely(dir, scenesDirOf(project))
+        val ok = deleteDirSafely(dir, scenesDirOf(project))
+        if (ok) updateMeta(project, PROJECT_META) { it.put("updatedAt", System.currentTimeMillis()) }
+        return ok
     }
 
     fun copyScene(context: Context, projectId: String, sceneId: String, newName: String): Boolean {
@@ -468,11 +511,13 @@ object ProjectManager {
         val dst = uniqueDir(scenesDir, finalName)
         return try {
             src.copyRecursively(dst, overwrite = false)
-            updateMeta(dst, SCENE_META) {
+            val ok = updateMeta(dst, SCENE_META) {
                 it.put("id", UUID.randomUUID().toString())
                 it.put("name", finalName)
                 it.put("createdAt", System.currentTimeMillis())
             }
+            if (ok) touchProject(projectId)
+            ok
         } catch (e: Exception) {
             Log.e(TAG, "Error copying scene", e)
             deleteDirSafely(dst, scenesDir)

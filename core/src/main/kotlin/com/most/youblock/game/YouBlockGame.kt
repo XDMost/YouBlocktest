@@ -60,6 +60,7 @@ import net.mgsx.gltf.scene3d.shaders.PBRShaderProvider
 import net.mgsx.gltf.scene3d.utils.IBLBuilder
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * Показ сцен (2D + 3D).
@@ -489,18 +490,69 @@ class YouBlockGame(
             }
             val bg = r?.background ?: Color(DEFAULT_BACKGROUND)
             Gdx.gl.glDepthMask(true)
-            Gdx.gl.glClearColor(bg.r, bg.g, bg.b, 1f)
-            Gdx.gl.glClear(GL20.GL_COLOR_BUFFER_BIT or GL20.GL_DEPTH_BUFFER_BIT)
-            Gdx.gl.glEnable(GL20.GL_BLEND)
-            Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA)
-            if (r != null && !isLoading) {
-                viewport.apply()
+            if (r != null && !isLoading && !editorSimulating && editorUiMode) {
+                val frame = computeEditorUiFrame(r.scene.isVertical)
+                // Тёмный фон вокруг превью-экрана (как у видеоплеера)
+                Gdx.gl.glClearColor(0.07f, 0.075f, 0.09f, 1f)
+                Gdx.gl.glClear(GL20.GL_COLOR_BUFFER_BIT or GL20.GL_DEPTH_BUFFER_BIT)
+                Gdx.gl.glEnable(GL20.GL_BLEND)
+                Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA)
+
+                val bbScaleX = Gdx.graphics.backBufferWidth.toFloat() / maxOf(worldW, 1f)
+                val bbScaleY = Gdx.graphics.backBufferHeight.toFloat() / maxOf(worldH, 1f)
+                val px = (frame.x * bbScaleX).roundToInt()
+                val py = (frame.y * bbScaleY).roundToInt()
+                val pw = (frame.w * bbScaleX).roundToInt().coerceAtLeast(1)
+                val ph = (frame.h * bbScaleY).roundToInt().coerceAtLeast(1)
+
+                Gdx.gl.glViewport(px, py, pw, ph)
+                Gdx.gl.glScissor(px, py, pw, ph)
+                Gdx.gl.glEnable(GL20.GL_SCISSOR_TEST)
+                Gdx.gl.glClearColor(bg.r, bg.g, bg.b, 1f)
+                Gdx.gl.glClear(GL20.GL_COLOR_BUFFER_BIT or GL20.GL_DEPTH_BUFFER_BIT)
+
+                val savedVw = camera.viewportWidth
+                val savedVh = camera.viewportHeight
+                val savedFov = camera.fieldOfView
+                val savedPosX = camera.position.x
+                val savedPosY = camera.position.y
+                val savedPosZ = camera.position.z
+                val savedDirX = camera.direction.x
+                val savedDirY = camera.direction.y
+                val savedDirZ = camera.direction.z
+                val savedUpX = camera.up.x
+                val savedUpY = camera.up.y
+                val savedUpZ = camera.up.z
+
+                applyEditorUiPreviewCamera(frame.refW, frame.refH)
                 drawWorld(r)
                 if (GameMenuBridge.showHitboxes) {
                     SceneEditorRenderer.renderHitboxes(shapes, camera, r.allStates, editorIs3d)
                 }
-                if (!editorSimulating) {
-                    if (!editorUiMode) {
+
+                camera.viewportWidth = savedVw
+                camera.viewportHeight = savedVh
+                camera.fieldOfView = savedFov
+                camera.position.set(savedPosX, savedPosY, savedPosZ)
+                camera.direction.set(savedDirX, savedDirY, savedDirZ)
+                camera.up.set(savedUpX, savedUpY, savedUpZ)
+                camera.update()
+
+                Gdx.gl.glDisable(GL20.GL_SCISSOR_TEST)
+                uiViewport.apply()
+                renderEditorUiOverlay(frame, r.scene.isVertical)
+            } else {
+                Gdx.gl.glClearColor(bg.r, bg.g, bg.b, 1f)
+                Gdx.gl.glClear(GL20.GL_COLOR_BUFFER_BIT or GL20.GL_DEPTH_BUFFER_BIT)
+                Gdx.gl.glEnable(GL20.GL_BLEND)
+                Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA)
+                if (r != null && !isLoading) {
+                    viewport.apply()
+                    drawWorld(r)
+                    if (GameMenuBridge.showHitboxes) {
+                        SceneEditorRenderer.renderHitboxes(shapes, camera, r.allStates, editorIs3d)
+                    }
+                    if (!editorSimulating) {
                         SceneEditorRenderer.renderOverlay(
                             shapes = shapes,
                             editorViewCam = camera,
@@ -517,11 +569,8 @@ class YouBlockGame(
                         )
                     } else {
                         uiViewport.apply()
-                        renderEditorUiOverlay()
+                        drawUi(r.title)
                     }
-                } else {
-                    uiViewport.apply()
-                    drawUi(r.title)
                 }
             }
             if (!readyNotified && (!waitForLoadBeforeReady || !isLoading)) {
@@ -2389,10 +2438,12 @@ class YouBlockGame(
                     if (editorUiMode) {
                         val selUi = editorSelectedUiId
                         if (selUi != null) {
+                            val frame = computeEditorUiFrame(r.scene.isVertical)
+                            val invScale = 1f / (density * frame.scale.coerceAtLeast(0.05f))
                             editorUiElements[selUi]?.let { prev ->
                                 val updated = prev.copy(
-                                    x = prev.x + dx / density,
-                                    y = prev.y - dy / density
+                                    x = prev.x + dx * invScale,
+                                    y = prev.y - dy * invScale
                                 )
                                 editorUiElements[selUi] = updated
                                 SceneEditorBridge.uiSnapshots[selUi] = updated
@@ -2452,7 +2503,10 @@ class YouBlockGame(
                 if (editorUiMode) {
                     touch.set(edDownX, edDownY, 0f)
                     uiViewport.unproject(touch)
-                    val pickedUi = pickEditorUi(touch.x - worldW * 0.5f, touch.y - worldH * 0.5f)
+                    val frame = computeEditorUiFrame(r.scene.isVertical)
+                    val fx = (touch.x - (frame.x + frame.w * 0.5f)) / frame.scale.coerceAtLeast(0.05f)
+                    val fy = (touch.y - (frame.y + frame.h * 0.5f)) / frame.scale.coerceAtLeast(0.05f)
+                    val pickedUi = pickEditorUi(fx, fy)
                     editorSelectedUiId = pickedUi
                     SceneEditorBridge.selectedUiId = pickedUi
                     SceneEditorBridge.notifyHud()
@@ -2838,43 +2892,109 @@ class YouBlockGame(
         return null
     }
 
-    private fun renderEditorUiOverlay() {
-        val midX = worldW * 0.5f
-        val midY = worldH * 0.5f
+    private data class EditorUiFrame(
+        val x: Float,
+        val y: Float,
+        val w: Float,
+        val h: Float,
+        val scale: Float,
+        val refW: Float,
+        val refH: Float
+    )
+
+    private fun computeEditorUiFrame(isVertical: Boolean): EditorUiFrame {
+        val refW = if (isVertical) minOf(worldW, worldH) else maxOf(worldW, worldH)
+        val refH = if (isVertical) maxOf(worldW, worldH) else minOf(worldW, worldH)
+        val safeTop = 132f
+        val safeBottom = 216f
+        val sidePad = 14f
+        val availW = (worldW - sidePad * 2f).coerceAtLeast(100f)
+        val availH = (worldH - safeTop - safeBottom).coerceAtLeast(100f)
+        val scale = minOf(availW / maxOf(refW, 1f), availH / maxOf(refH, 1f)).coerceIn(0.1f, 1.5f)
+        val fw = refW * scale
+        val fh = refH * scale
+        val fx = (worldW - fw) * 0.5f
+        val fy = safeBottom + (availH - fh) * 0.5f
+        return EditorUiFrame(fx, fy, fw, fh, scale, refW, refH)
+    }
+
+    private fun applyEditorUiPreviewCamera(refW: Float, refH: Float) {
+        val cam = editorCam
+        camera.viewportWidth = refW
+        camera.viewportHeight = refH
+        if (editorIs3d) {
+            camera.fieldOfView = cam.fov.coerceIn(15f, 120f)
+            camera.position.set(cam.x, cam.y, cam.z)
+            val fwd = SceneEditorRenderer.rotateEuler(Vector3(0f, 0f, -1f), cam.rotX, cam.rotY, cam.rotZ).nor()
+            val up = SceneEditorRenderer.rotateEuler(Vector3(0f, 1f, 0f), cam.rotX, cam.rotY, cam.rotZ).nor()
+            camera.direction.set(fwd)
+            camera.up.set(up)
+            updateClipPlanes(isFirstPerson = false, distHint = maxOf(camera.position.len(), 300f))
+            camera.update()
+        } else {
+            val zDist = refH / cam.zoom.coerceIn(0.1f, 10f)
+            camera.fieldOfView = FOV_DEG
+            camera.position.set(cam.x, cam.y, zDist)
+            val rad = cam.rotZ * MathUtils.degreesToRadians
+            camera.up.set(-MathUtils.sin(rad), MathUtils.cos(rad), 0f)
+            camera.lookAt(cam.x, cam.y, 0f)
+            updateClipPlanes(isFirstPerson = false, distHint = zDist)
+            camera.update()
+        }
+    }
+
+    private fun renderEditorUiOverlay(frame: EditorUiFrame, isVertical: Boolean) {
+        val midX = frame.x + frame.w * 0.5f
+        val midY = frame.y + frame.h * 0.5f
+        val s = frame.scale
         Gdx.gl.glDisable(GL20.GL_DEPTH_TEST)
         Gdx.gl.glDepthMask(false)
         Gdx.gl.glEnable(GL20.GL_BLEND)
         Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA)
         shapes.projectionMatrix = uiCamera.combined
 
-        // Полупрозрачная подложка, чтобы экранные элементы чётко читались поверх 3D-мира
+        val bbScaleX = Gdx.graphics.backBufferWidth.toFloat() / maxOf(worldW, 1f)
+        val bbScaleY = Gdx.graphics.backBufferHeight.toFloat() / maxOf(worldH, 1f)
+        val sx = (frame.x * bbScaleX).roundToInt()
+        val sy = (frame.y * bbScaleY).roundToInt()
+        val sw = (frame.w * bbScaleX).roundToInt().coerceAtLeast(1)
+        val sh = (frame.h * bbScaleY).roundToInt().coerceAtLeast(1)
+
+        // Рисуем элементы UI строго внутри границ целевого экрана (горизонтально или вертикально)
+        Gdx.gl.glScissor(sx, sy, sw, sh)
+        Gdx.gl.glEnable(GL20.GL_SCISSOR_TEST)
+
         shapes.begin(ShapeRenderer.ShapeType.Filled)
-        shapes.color = Color(0f, 0f, 0f, 0.28f)
-        shapes.rect(0f, 0f, worldW, worldH)
+        shapes.color = Color(0f, 0f, 0f, 0.18f)
+        shapes.rect(frame.x, frame.y, frame.w, frame.h)
         for (el in editorUiElements.values) {
-            val px = midX + el.x
-            val py = midY + el.y
+            val px = midX + el.x * s
+            val py = midY + el.y * s
             val sel = el.id == editorSelectedUiId
             when (el.kind) {
                 "joystick" -> {
-                    val r = (el.size * 0.5f).coerceAtLeast(24f)
-                    shapes.color = if (sel) Color(0.43f, 0.36f, 0.96f, 0.48f) else Color(0.22f, 0.22f, 0.26f, 0.48f)
+                    val r = (el.size * 0.5f * s).coerceAtLeast(12f)
+                    shapes.color = if (sel) Color(0.43f, 0.36f, 0.96f, 0.52f) else Color(0.22f, 0.22f, 0.26f, 0.50f)
                     shapes.circle(px, py, r, 32)
-                    shapes.color = if (sel) Color(0.9f, 0.92f, 1f, 0.85f) else Color(0.75f, 0.78f, 0.84f, 0.68f)
+                    shapes.color = if (sel) Color(0.9f, 0.92f, 1f, 0.88f) else Color(0.75f, 0.78f, 0.84f, 0.70f)
                     shapes.circle(px, py, r * 0.38f, 24)
                 }
                 "textfield" -> {
-                    shapes.color = if (sel) Color(0.12f, 0.62f, 0.55f, 0.45f) else Color(0.14f, 0.16f, 0.18f, 0.78f)
-                    shapes.rect(px - el.w * 0.5f, py - el.h * 0.5f, el.w, el.h)
+                    val w = el.w * s
+                    val h = el.h * s
+                    shapes.color = if (sel) Color(0.12f, 0.62f, 0.55f, 0.48f) else Color(0.14f, 0.16f, 0.18f, 0.80f)
+                    shapes.rect(px - w * 0.5f, py - h * 0.5f, w, h)
                 }
                 "video" -> {
-                    shapes.color = if (sel) Color(0.69f, 0.23f, 0.49f, 0.45f) else Color(0.32f, 0.12f, 0.25f, 0.45f)
-                    shapes.rect(px - el.w * 0.5f, py - el.h * 0.5f, el.w, el.h)
+                    val w = el.w * s
+                    val h = el.h * s
+                    shapes.color = if (sel) Color(0.69f, 0.23f, 0.49f, 0.48f) else Color(0.32f, 0.12f, 0.25f, 0.48f)
+                    shapes.rect(px - w * 0.5f, py - h * 0.5f, w, h)
                 }
                 else -> {
-                    val hw = maxOf(el.label.length * el.size * 0.32f, 56f)
-                    val hh = maxOf(el.size * 0.75f, 24f)
-                    shapes.color = if (sel) Color(0.85f, 0.31f, 0.34f, 0.35f) else Color(0.12f, 0.12f, 0.15f, 0.58f)
+                    val hw = maxOf(el.label.length * el.size * 0.32f, 56f) * s
+                    val hh = maxOf(el.size * 0.75f, 24f) * s
+                    shapes.color = if (sel) Color(0.85f, 0.31f, 0.34f, 0.40f) else Color(0.12f, 0.12f, 0.15f, 0.62f)
                     shapes.rect(px - hw, py - hh, hw * 2f, hh * 2f)
                 }
             }
@@ -2882,29 +3002,29 @@ class YouBlockGame(
         shapes.end()
 
         shapes.begin(ShapeRenderer.ShapeType.Line)
-        // Центральные направляющие экрана
+        // Центральные направляющие внутри превью-экрана
         shapes.color = Color(1f, 1f, 1f, 0.22f)
-        shapes.line(midX, 0f, midX, worldH)
-        shapes.line(0f, midY, worldW, midY)
-        shapes.color = Color(1f, 0.84f, 0.31f, 0.45f)
-        shapes.rect(4f, 4f, worldW - 8f, worldH - 8f)
+        shapes.line(midX, frame.y, midX, frame.y + frame.h)
+        shapes.line(frame.x, midY, frame.x + frame.w, midY)
         for (el in editorUiElements.values) {
-            val px = midX + el.x
-            val py = midY + el.y
+            val px = midX + el.x * s
+            val py = midY + el.y * s
             val sel = el.id == editorSelectedUiId
-            shapes.color = if (sel) Color(1f, 0.86f, 0.25f, 1f) else Color(1f, 1f, 1f, 0.6f)
+            shapes.color = if (sel) Color(1f, 0.86f, 0.25f, 1f) else Color(1f, 1f, 1f, 0.65f)
             when (el.kind) {
                 "joystick" -> {
-                    val r = (el.size * 0.5f).coerceAtLeast(24f)
+                    val r = (el.size * 0.5f * s).coerceAtLeast(12f)
                     shapes.circle(px, py, r, 32)
                     if (sel) shapes.rect(px - r, py - r, r * 2f, r * 2f)
                 }
                 "textfield", "video" -> {
-                    shapes.rect(px - el.w * 0.5f, py - el.h * 0.5f, el.w, el.h)
+                    val w = el.w * s
+                    val h = el.h * s
+                    shapes.rect(px - w * 0.5f, py - h * 0.5f, w, h)
                 }
                 else -> {
-                    val hw = maxOf(el.label.length * el.size * 0.32f, 56f)
-                    val hh = maxOf(el.size * 0.75f, 24f)
+                    val hw = maxOf(el.label.length * el.size * 0.32f, 56f) * s
+                    val hh = maxOf(el.size * 0.75f, 24f) * s
                     shapes.rect(px - hw, py - hh, hw * 2f, hh * 2f)
                 }
             }
@@ -2914,17 +3034,38 @@ class YouBlockGame(
         batch.projectionMatrix = uiCamera.combined
         batch.begin()
         for (el in editorUiElements.values) {
-            val px = midX + el.x
-            val py = midY + el.y
-            val scale = when (el.kind) {
+            val px = midX + el.x * s
+            val py = midY + el.y * s
+            val baseScale = when (el.kind) {
                 "variable", "text" -> (el.size / 36f).coerceIn(0.45f, 1.8f)
                 else -> 0.55f
             }
-            font.data.setScale(scale)
+            font.data.setScale((baseScale * s).coerceIn(0.24f, 1.4f))
             font.color = if (el.id == editorSelectedUiId) Color(1f, 0.94f, 0.55f, 1f) else Color.WHITE
             layout.setText(font, el.label)
             font.draw(batch, layout, px - layout.width * 0.5f, py + layout.height * 0.5f)
         }
+        batch.end()
+
+        Gdx.gl.glDisable(GL20.GL_SCISSOR_TEST)
+
+        // Чёткая рамка вокруг экрана + подпись ориентации над ней
+        shapes.begin(ShapeRenderer.ShapeType.Line)
+        shapes.color = Color(1f, 0.84f, 0.31f, 0.85f)
+        shapes.rect(frame.x, frame.y, frame.w, frame.h)
+        shapes.end()
+
+        batch.projectionMatrix = uiCamera.combined
+        batch.begin()
+        val orientLabel = if (SceneEditorBridge.isEn) {
+            if (isVertical) "Vertical screen" else "Horizontal screen"
+        } else {
+            if (isVertical) "Вертикальный экран" else "Горизонтальный экран"
+        }
+        font.data.setScale(0.48f)
+        font.color = Color(0.85f, 0.87f, 0.90f, 0.85f)
+        layout.setText(font, orientLabel)
+        font.draw(batch, layout, midX - layout.width * 0.5f, frame.y + frame.h + layout.height + 8f)
         font.data.setScale(1f)
         font.color = Color.WHITE
         batch.end()
