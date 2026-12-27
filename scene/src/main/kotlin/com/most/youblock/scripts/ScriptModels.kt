@@ -281,6 +281,23 @@ object BrickCatalog {
             templateEn = "When tapped"
         ),
         BrickTypeDef(
+            typeId = "when_screen_tapped",
+            category = BrickCategory.EVENT,
+            shape = BrickShape.HAT,
+            templateRu = "При нажатии на экран",
+            templateEn = "When screen is tapped"
+        ),
+        BrickTypeDef(
+            typeId = "when_screen_held",
+            category = BrickCategory.EVENT,
+            shape = BrickShape.HAT,
+            templateRu = "При зажатии на {seconds} сек",
+            templateEn = "When held for {seconds} s",
+            params = listOf(
+                BrickParamDef("seconds", "Секунд", "Seconds", BrickParamType.NUMBER, "1")
+            )
+        ),
+        BrickTypeDef(
             typeId = "when_object_tapped",
             category = BrickCategory.EVENT,
             shape = BrickShape.HAT,

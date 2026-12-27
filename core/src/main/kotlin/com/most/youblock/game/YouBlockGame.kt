@@ -389,6 +389,10 @@ class YouBlockGame(
         }
     }
 
+    override fun pause() {
+        current?.scriptEngine?.onAppPaused()
+    }
+
     override fun create() {
         batch = SpriteBatch()
         shapes = ShapeRenderer()
@@ -1589,7 +1593,7 @@ class YouBlockGame(
     private fun applyEditorScriptTransforms(r: SceneRender) {
         fun plainNum(raw: String?): Float? = raw?.trim()?.replace(',', '.')?.toFloatOrNull()
         val hatTypes = setOf(
-            "when_started", "when_tapped", "when_object_tapped",
+            "when_started", "when_tapped", "when_screen_tapped", "when_screen_held", "when_object_tapped",
             "when_broadcast", "when_condition", "when_collides"
         )
 

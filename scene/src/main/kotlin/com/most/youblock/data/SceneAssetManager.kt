@@ -433,7 +433,7 @@ object SceneAssetManager {
                 createdAt = obj.optLong("createdAt", dir.lastModified()),
                 primitive = obj.optString("primitive", "").takeIf { it.isNotBlank() }
             )
-        }.sortedByDescending { it.createdAt }
+        }.sortedBy { it.createdAt }
     }
 
     fun add(context: Context, sceneDir: File, type: String, name: String, imageUri: Uri): Boolean {

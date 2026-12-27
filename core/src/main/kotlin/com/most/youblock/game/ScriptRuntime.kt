@@ -293,7 +293,7 @@ class ScriptEngine(
     companion object {
         private const val MAX_STEPS_PER_FRAME = 128
         private val HAT_TYPES = setOf(
-            "when_started", "when_tapped", "when_object_tapped", "when_broadcast", "when_condition", "when_collides"
+            "when_started", "when_tapped", "when_screen_tapped", "when_screen_held", "when_object_tapped", "when_broadcast", "when_condition", "when_collides"
         )
     }
 
@@ -448,7 +448,38 @@ class ScriptEngine(
         update(spec)
     }
 
+    // Состояние касания экрана для блоков «При нажатии на экран» и «При зажатии»
+    private var pressTime = 0f
+    private val firedHolds = HashSet<Any>()
+
+    private fun pollScreenInput(dt: Float) {
+        if (Gdx.input.justTouched()) {
+            for ((owner, allStacks) in stacksByObject) {
+                for (stack in allStacks) {
+                    if (stack.hat.typeId == "when_screen_tapped") spawn(owner, stack)
+                }
+            }
+        }
+        if (Gdx.input.isTouched) {
+            pressTime += dt
+            for ((owner, allStacks) in stacksByObject) {
+                for (stack in allStacks) {
+                    if (stack.hat.typeId != "when_screen_held" || firedHolds.contains(stack)) continue
+                    val need = stack.hat.str("seconds", "1").replace(',', '.').toFloatOrNull() ?: 1f
+                    if (pressTime >= need) {
+                        firedHolds.add(stack)
+                        spawn(owner, stack)
+                    }
+                }
+            }
+        } else {
+            pressTime = 0f
+            firedHolds.clear()
+        }
+    }
+
     fun update(delta: Float, worldW: Float, worldH: Float) {
+        pollScreenInput(delta)
         if (disposed) return
         if (!started) start()
 
@@ -1927,6 +1958,11 @@ class ScriptEngine(
         for (entry in activeMusics) {
             try { entry.music.volume = globalVolume } catch (_: Exception) {}
         }
+    }
+
+    /** Приложение ушло в фон: музыка и звуки не должны играть. */
+    fun onAppPaused() {
+        stopAllAudio()
     }
 
     private fun stopAllAudio() {

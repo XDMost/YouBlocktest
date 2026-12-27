@@ -238,7 +238,7 @@ object ProjectManager {
                 iconUri = resolveIcon(dir),
                 createdAt = obj.optLong("createdAt", dir.lastModified())
             )
-        }.sortedByDescending { it.createdAt }
+        }.sortedBy { it.createdAt }
     }
 
     fun saveProject(context: Context, project: ProjectData, sourceImageUri: Uri?): Boolean {
@@ -394,7 +394,7 @@ object ProjectManager {
                 iconUri = resolveIcon(dir),
                 createdAt = obj.optLong("createdAt", dir.lastModified())
             )
-        }.sortedByDescending { it.createdAt }
+        }.sortedBy { it.createdAt }
     }
 
     fun saveScene(context: Context, projectId: String, scene: SceneData, sourceImageUri: Uri?): Boolean {
