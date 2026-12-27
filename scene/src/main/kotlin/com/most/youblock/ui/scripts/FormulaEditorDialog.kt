@@ -1,5 +1,8 @@
 package com.most.youblock
 
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Slider
+import androidx.compose.material3.TextButton
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -88,6 +91,7 @@ fun FormulaEditorDialog(
     val bodyFont = FontFamily(Font(R.font.aminahs_bold, FontWeight.Normal))
 
     var field by remember(initialValue) {
+    var showRgb by remember { mutableStateOf(false) }
         mutableStateOf(
             TextFieldValue(
                 text = initialValue,
@@ -116,6 +120,16 @@ fun FormulaEditorDialog(
         val updated = text.substring(0, start) + token + text.substring(end)
         val newCursor = (start + token.length - cursorOffsetBack).coerceIn(0, updated.length)
         field = TextFieldValue(updated, TextRange(newCursor))
+    }
+
+    if (showRgb) {
+        RgbColorDialog(
+            onDismiss = { showRgb = false },
+            onInsert = { hex ->
+                insertToken(hex)
+                showRgb = false
+            }
+        )
     }
 
     fun backspace() {
@@ -332,6 +346,12 @@ fun FormulaEditorDialog(
                                     modifier = Modifier.weight(1f)
                                 )
                             }
+                            FormulaKeyButton(
+                                label = "RGB",
+                                bg = FormulaOpKey,
+                                onClick = { showRgb = true },
+                                modifier = Modifier.weight(1f)
+                            )
                         }
                         listOf(
                             listOf("7", "8", "9", "/"),
@@ -388,6 +408,22 @@ fun FormulaEditorDialog(
                         ) {
                             listOf(
                                 "random(" to "random(0, 10)",
+                                "случайное(" to "случайное(0, 10)",
+                                "модуль(" to "модуль()",
+                                "округлить(" to "округлить()",
+                                "вниз(" to "вниз()",
+                                "вверх(" to "вверх()",
+                                "корень(" to "корень()",
+                                "синус(" to "синус()",
+                                "косинус(" to "косинус()",
+                                "тангенс(" to "тангенс()",
+                                "минимум(" to "минимум(a, b)",
+                                "максимум(" to "максимум(a, b)",
+                                "степень(" to "степень(a, b)",
+                                "пи" to "пи",
+                                "и" to " и ",
+                                "или" to " или ",
+                                "не" to "не ",
                                 "abs(" to "abs()",
                                 "round(" to "round()",
                                 "floor(" to "floor()",
@@ -602,4 +638,41 @@ private fun FormulaChip(
             overflow = TextOverflow.Ellipsis
         )
     }
+}
+
+@Composable
+private fun RgbColorDialog(onDismiss: () -> Unit, onInsert: (String) -> Unit) {
+    var r by remember { mutableStateOf(255f) }
+    var g by remember { mutableStateOf(0f) }
+    var b by remember { mutableStateOf(0f) }
+    val hex = "'#%02x%02x%02x'".format(r.toInt(), g.toInt(), b.toInt())
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("RGB цвет") },
+        text = {
+            Column {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .background(Color(r.toInt(), g.toInt(), b.toInt()))
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Text("R: ${r.toInt()}")
+                Slider(value = r, onValueChange = { r = it }, valueRange = 0f..255f)
+                Text("G: ${g.toInt()}")
+                Slider(value = g, onValueChange = { g = it }, valueRange = 0f..255f)
+                Text("B: ${b.toInt()}")
+                Slider(value = b, onValueChange = { b = it }, valueRange = 0f..255f)
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(hex)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onInsert(hex) }) { Text("Вставить") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Отмена") }
+        }
+    )
 }

@@ -187,7 +187,7 @@ class YouBlockGame(
     private var editorPreSimCam = SceneCameraData(isCustom = true)
     private var editorPreSimSnapshots: List<EditorPreSimObject> = emptyList()
     private var editorPreSimSkyTex: Texture? = null
-    private val editorPreSimBg = Color(DEFAULT_BACKGROUND)
+    private val editorPreSimBg = Color(Color(DEFAULT_BACKGROUND))
     private var editorUiMode = false
     private var editorSelectedUiId: String? = null
     private val editorUiElements = LinkedHashMap<String, EditorUiElement>()
@@ -487,7 +487,7 @@ class YouBlockGame(
                     syncPbrVisibility(r)
                 }
             }
-            val bg = r?.background ?: DEFAULT_BACKGROUND
+            val bg = r?.background ?: Color(DEFAULT_BACKGROUND)
             Gdx.gl.glDepthMask(true)
             Gdx.gl.glClearColor(bg.r, bg.g, bg.b, 1f)
             Gdx.gl.glClear(GL20.GL_COLOR_BUFFER_BIT or GL20.GL_DEPTH_BUFFER_BIT)
@@ -569,7 +569,7 @@ class YouBlockGame(
             }
         }
 
-        val bg = r?.background ?: DEFAULT_BACKGROUND
+        val bg = r?.background ?: Color(DEFAULT_BACKGROUND)
         Gdx.gl.glDepthMask(true)
         Gdx.gl.glClearColor(bg.r, bg.g, bg.b, 1f)
         Gdx.gl.glClear(GL20.GL_COLOR_BUFFER_BIT or GL20.GL_DEPTH_BUFFER_BIT)
@@ -705,14 +705,14 @@ class YouBlockGame(
             if (targetScene == null) {
                 stagedResult.set(
                     StagedScene(
-                        gen, null, DEFAULT_BACKGROUND, "Сцены не найдены",
+                        gen, null, Color(DEFAULT_BACKGROUND), "Сцены не найдены",
                         emptyList(), emptyList(), HashMap(), 0L, 0, null
                     )
                 )
                 return@Thread
             }
 
-            val background = parseColor(targetScene.background) ?: DEFAULT_BACKGROUND
+            val background = parseColor(targetScene.background) ?: Color(DEFAULT_BACKGROUND)
             val title = "${targetScene.projectName} / ${targetScene.sceneName}"
             val pixmaps = HashMap<String, PreparedPixmap>()
             val staged2d = ArrayList<Staged2d>()

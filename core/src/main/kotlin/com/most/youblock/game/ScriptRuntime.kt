@@ -72,6 +72,8 @@ class ObjectRuntimeState(
     var isStaticBody: Boolean = false,
     var vx: Float = 0f,
     var vy: Float = 0f,
+    var moveVx: Float = 0f,
+    var moveVy: Float = 0f,
     var vz: Float = 0f,
     var bounce: Float = 0f,
     var friction: Float = 0.15f,
@@ -588,6 +590,9 @@ class ScriptEngine(
         } else {
             target.x += j.axisX * speed * dt
             target.y += j.axisY * speed * dt
+            // Текущая скорость движения: отскок от края отражает именно её
+            target.moveVx = j.axisX * speed
+            target.moveVy = j.axisY * speed
             target.directionDeg = normalizeAngle(j.angleDeg)
         }
     }
@@ -1083,8 +1088,9 @@ class ScriptEngine(
                     val hw = t.currentWidth() * 0.5f
                     val hh = t.currentHeight() * 0.5f
                     val rad = t.directionDeg * MathUtils.degreesToRadians
-                    var vx = MathUtils.sin(rad)
-                    var vy = MathUtils.cos(rad)
+                    val moving = abs(t.moveVx) + abs(t.moveVy) > 0.01f
+                    var vx = if (moving) t.moveVx else MathUtils.sin(rad)
+                    var vy = if (moving) t.moveVy else MathUtils.cos(rad)
                     var bounced = false
                     if (t.x + hw > halfW) {
                         t.x = halfW - hw; vx = -abs(vx); bounced = true

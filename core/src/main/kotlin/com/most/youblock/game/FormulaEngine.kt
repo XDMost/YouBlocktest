@@ -335,18 +335,18 @@ object FormulaEngine {
             val b = args.getOrNull(1)?.asDouble() ?: 0.0
             return Value.Num(
                 when (name) {
-                    "abs" -> abs(a)
-                    "round" -> round(a)
-                    "floor" -> floor(a)
-                    "ceil" -> ceil(a)
-                    "sqrt" -> if (a < 0.0) 0.0 else sqrt(a)
-                    "sin" -> sin(Math.toRadians(a))
-                    "cos" -> cos(Math.toRadians(a))
-                    "tan" -> tan(Math.toRadians(a))
-                    "min" -> min(a, b)
-                    "max" -> max(a, b)
-                    "pow" -> a.pow(b)
-                    "random", "rand" -> {
+                    "abs", "модуль" -> abs(a)
+                    "round", "округлить" -> round(a)
+                    "floor", "вниз" -> floor(a)
+                    "ceil", "вверх" -> ceil(a)
+                    "sqrt", "корень" -> if (a < 0.0) 0.0 else sqrt(a)
+                    "sin", "синус" -> sin(Math.toRadians(a))
+                    "cos", "косинус" -> cos(Math.toRadians(a))
+                    "tan", "тангенс" -> tan(Math.toRadians(a))
+                    "min", "минимум" -> min(a, b)
+                    "max", "максимум" -> max(a, b)
+                    "pow", "степень" -> a.pow(b)
+                    "random", "rand", "случайное" -> {
                         val lo = min(a, b)
                         val hi = max(a, b)
                         if (abs(hi - lo) < 1e-9) lo else lo + Random.nextDouble() * (hi - lo)

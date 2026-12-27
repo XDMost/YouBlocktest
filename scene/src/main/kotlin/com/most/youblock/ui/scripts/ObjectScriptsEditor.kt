@@ -182,6 +182,7 @@ fun ObjectScriptsEditor(
     var draggingBlockId by remember { mutableStateOf<String?>(null) }
     var dragPointerY by remember { mutableFloatStateOf(0f) }
     var dragGrabOffsetY by remember { mutableFloatStateOf(0f) }
+    var draggingGroupIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var autoScrollAmount by remember { mutableFloatStateOf(0f) }
     var scrollTick by remember { mutableIntStateOf(0) }
 
@@ -330,7 +331,16 @@ fun ObjectScriptsEditor(
             def.defaultParams()
         }
         val mainBlock = ScriptBlock(typeId = def.typeId, params = initialParams)
-        val additions = mutableListOf(mainBlock)
+        val additions = if (def.typeId == "if_else") {
+            // «Если / Иначе» — один пункт: сразу ставим Если, Иначе и Конец
+            mutableListOf(
+                ScriptBlock(typeId = "if_cond", params = initialParams),
+                ScriptBlock(typeId = "else_branch", params = BrickCatalog.byId("else_branch")?.defaultParams() ?: emptyMap()),
+                ScriptBlock(typeId = "end_if", params = BrickCatalog.byId("end_if")?.defaultParams() ?: emptyMap())
+            )
+        } else {
+            mutableListOf(mainBlock)
+        }
         def.autoCloseTypeId?.let { closeId ->
             val closeDef = BrickCatalog.byId(closeId)
             if (closeDef != null) {
@@ -942,6 +952,13 @@ fun ObjectScriptsEditor(
                                         } ?: return@detectDragGesturesAfterLongPress
                                         val item = layoutRef.getOrNull(hit.index) ?: return@detectDragGesturesAfterLongPress
                                         draggingBlockId = item.block.id
+                                        val startIdx = blocksRef.indexOfFirst { it.id == item.block.id }
+                                        draggingGroupIds = if (startIdx >= 0) {
+                                            blocksRef.subList(startIdx, blockGroupEnd(blocksRef, startIdx) + 1)
+                                                .map { it.id }.toSet()
+                                        } else {
+                                            emptySet()
+                                        }
                                         dragPointerY = startOffset.y
                                         dragGrabOffsetY = (startOffset.y - hit.offset).coerceIn(0f, hit.size.toFloat())
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -963,9 +980,9 @@ fun ObjectScriptsEditor(
                                         val currentList = blocksRef
                                         val curIndex = currentList.indexOfFirst { it.id == activeId }
                                         if (curIndex == -1) return@detectDragGesturesAfterLongPress
+                                        val gEnd = blockGroupEnd(currentList, curIndex)
+                                        val groupSize = gEnd - curIndex + 1
 
-                                        // Направленный обмен по центру соседнего блока — исключает дрожание и позволяет
-                                        // свободно перетаскивать блоки вверх/вниз через шапки событий (HAT)
                                         val visible = listState.layoutInfo.visibleItemsInfo
                                         val targetIndex = when {
                                             dragAmount.y < 0f -> visible
@@ -973,22 +990,24 @@ fun ObjectScriptsEditor(
                                                 .firstOrNull { dragPointerY < it.offset + it.size * 0.5f }
                                                 ?.index
                                             dragAmount.y > 0f -> visible
-                                                .filter { it.index > curIndex }
+                                                .filter { it.index > gEnd }
                                                 .lastOrNull { dragPointerY > it.offset + it.size * 0.5f }
                                                 ?.index
                                             else -> null
                                         }
 
                                         if (targetIndex != null && targetIndex != curIndex) {
-                                            val newIndex = targetIndex.coerceIn(0, currentList.lastIndex)
+                                            val insertAt = if (targetIndex > curIndex) targetIndex - groupSize + 1 else targetIndex
+                                            val group = currentList.subList(curIndex, gEnd + 1).toList()
                                             val updated = currentList.toMutableList()
-                                            val moved = updated.removeAt(curIndex)
-                                            updated.add(newIndex, moved)
+                                            repeat(groupSize) { updated.removeAt(curIndex) }
+                                            updated.addAll(insertAt.coerceIn(0, updated.size), group)
                                             blocks = updated
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         }
                                     },
                                     onDragEnd = {
+                                        draggingGroupIds = emptySet()
                                         if (draggingBlockId != null) {
                                             persist(blocksRef)
                                         }
@@ -998,6 +1017,7 @@ fun ObjectScriptsEditor(
                                         autoScrollAmount = 0f
                                     },
                                     onDragCancel = {
+                                        draggingGroupIds = emptySet()
                                         draggingBlockId = null
                                         dragPointerY = 0f
                                         dragGrabOffsetY = 0f
@@ -1012,6 +1032,7 @@ fun ObjectScriptsEditor(
                             key = { _, item -> item.block.id }
                         ) { _, item ->
                             val isDragging = item.block.id == draggingBlockId
+                            val inGroup = draggingGroupIds.contains(item.block.id)
                             val topGap = if (item.def.shape == BrickShape.HAT && item.index > 0) 22.dp else 0.dp
                             val bottomOverlapPx = if (!item.isStackEnd) snapOverlapPx else 0
                             val indentDp = (item.indentLevel * 18).dp
@@ -1020,7 +1041,7 @@ fun ObjectScriptsEditor(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(top = topGap)
-                                    .zIndex(if (isDragging) 1000f else (layoutBlocks.size - item.index).toFloat())
+                                    .zIndex(if (isDragging || inGroup) 1000f else (layoutBlocks.size - item.index).toFloat())
                                     .layout { measurable, constraints ->
                                         val placeable = measurable.measure(constraints)
                                         val h = (placeable.height - bottomOverlapPx).coerceAtLeast(0)
@@ -1029,14 +1050,17 @@ fun ObjectScriptsEditor(
                                         }
                                     }
                                     .graphicsLayer {
-                                        if (isDragging) {
-                                            val info = listState.layoutInfo.visibleItemsInfo
-                                                .firstOrNull { it.key == item.block.id }
-                                            if (info != null) {
-                                                translationY = (dragPointerY - dragGrabOffsetY) - info.offset
+                                        if (isDragging || inGroup) {
+                                            // Все блоки группы сдвигаются на одно и то же смещение, сохраняя взаимное расположение
+                                            val headInfo = listState.layoutInfo.visibleItemsInfo
+                                                .firstOrNull { it.key == draggingBlockId }
+                                            if (headInfo != null) {
+                                                translationY = (dragPointerY - dragGrabOffsetY) - headInfo.offset
                                             }
-                                            scaleX = 1.03f
-                                            scaleY = 1.03f
+                                            if (isDragging) {
+                                                scaleX = 1.03f
+                                                scaleY = 1.03f
+                                            }
                                         }
                                     }
                                     .drawBehind {
@@ -1208,4 +1232,32 @@ fun ObjectScriptsEditor(
             }
         }
     }
+}
+
+/**
+ * Последний индекс блока вместе с его содержимым:
+ * шапка — до следующей шапки; блок с концом («Повторить», «Если» и т.п.) — до своего «Конец» с учётом вложенности.
+ */
+private fun blockGroupEnd(list: List<ScriptBlock>, startIdx: Int): Int {
+    if (startIdx !in list.indices) return startIdx
+    val def = BrickCatalog.byId(list[startIdx].typeId) ?: return startIdx
+    if (def.shape == BrickShape.HAT) {
+        for (j in startIdx + 1 until list.size) {
+            val d = BrickCatalog.byId(list[j].typeId)
+            if (d != null && d.shape == BrickShape.HAT) return j - 1
+        }
+        return list.lastIndex
+    }
+    val closeId = def.autoCloseTypeId ?: return startIdx
+    var depth = 0
+    for (j in startIdx + 1 until list.size) {
+        val tid = list[j].typeId
+        if (tid == closeId) {
+            if (depth == 0) return j
+            depth--
+        } else if (tid != "else_branch" && BrickCatalog.byId(tid)?.autoCloseTypeId == closeId) {
+            depth++
+        }
+    }
+    return list.lastIndex
 }

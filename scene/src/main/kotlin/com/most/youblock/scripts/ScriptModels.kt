@@ -400,6 +400,16 @@ object BrickCatalog {
             autoCloseTypeId = "end_if"
         ),
         BrickTypeDef(
+            typeId = "if_else",
+            category = BrickCategory.CONTROL,
+            shape = BrickShape.CAP_START,
+            templateRu = "Если {cond} то, иначе, конец",
+            templateEn = "If {cond} then, else, end",
+            params = listOf(
+                BrickParamDef("cond", "Условие", "Condition", BrickParamType.TEXT, "счёт = 1")
+            )
+        ),
+        BrickTypeDef(
             typeId = "else_branch",
             category = BrickCategory.CONTROL,
             shape = BrickShape.MID_BRANCH,
