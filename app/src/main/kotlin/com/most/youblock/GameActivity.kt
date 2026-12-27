@@ -19,6 +19,7 @@ import com.badlogic.gdx.backends.android.AndroidApplication
 import com.badlogic.gdx.backends.android.AndroidApplicationConfiguration
 import com.badlogic.gdx.files.FileHandle
 import com.most.youblock.game.SceneEditorBridge
+import com.most.youblock.game.LoadedScene
 import com.most.youblock.game.SceneLoader
 import com.most.youblock.game.YouBlockGame
 import java.io.File
@@ -95,9 +96,7 @@ class GameActivity : AndroidApplication() {
                         dismissLoadingOverlay(root)
                     }
                 },
-                asyncSceneSupplier = {
-                    sceneHandle?.let { SceneLoader.loadScene(it) }
-                },
+                asyncScenesSupplier = { loadProjectScenes(sceneHandle) },
                 editorMode = editorMode
             ),
             config
@@ -401,6 +400,18 @@ class GameActivity : AndroidApplication() {
         if (requestedOrientation != forcedOrientation) {
             requestedOrientation = forcedOrientation
         }
+    }
+
+    /** Все сцены проекта: текущая первая, остальные — для блока «Перейти на сцену». */
+    private fun loadProjectScenes(current: FileHandle?): List<LoadedScene> {
+        if (current == null) return emptyList()
+        val first = SceneLoader.loadScene(current) ?: return emptyList()
+        val scenesDir = current.parent()
+        if (!scenesDir.isDirectory) return listOf(first)
+        val rest = scenesDir.list()
+            .filter { it.isDirectory && it.path() != current.path() }
+            .mapNotNull { SceneLoader.loadScene(it) }
+        return listOf(first) + rest
     }
 
     companion object {

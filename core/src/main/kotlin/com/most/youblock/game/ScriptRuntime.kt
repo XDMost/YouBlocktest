@@ -1250,6 +1250,11 @@ class ScriptEngine(
                 }
                 fiber.pc++
             }
+            "set_background" -> {
+                val color = evalText(obj, brick.str("color", "#000000"))
+                onSetSky("цвет", color, "")
+                fiber.pc++
+            }
             "set_sky" -> {
                 val mode = evalText(obj, brick.str("mode", "цвет"))
                 val color = evalText(obj, brick.str("color", "небо"))

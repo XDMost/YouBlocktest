@@ -3427,7 +3427,12 @@ class YouBlockGame(
         val targetIdx = list.indexOfFirst { it.sceneName.equals(name, ignoreCase = true) }
         if (targetIdx >= 0) {
             index = targetIdx
+            lastError = null
             startAsyncLoad(list[index], null, null)
+        } else {
+            // Сообщаем, что не нашли сцену, и какие сцены доступны: видно сразу на экране
+            lastError = "нет сцены «${name.trim()}», доступны: " +
+                (if (list.isEmpty()) "ни одной" else list.joinToString { it.sceneName })
         }
     }
 
@@ -4464,7 +4469,7 @@ class YouBlockGame(
         }
         font.data.setScale(0.6f)
         if (debugOn) drawDebug()
-        lastError?.let { font.draw(batch, "3D: $it", 24f, 60f) }
+        lastError?.let { font.draw(batch, "ошибка: $it", 24f, 60f) }
         GameMenuBridge.lastAudioError?.let { msg ->
             font.color = Color(0f, 0f, 0f, 0.85f)
             font.draw(batch, msg, 25f, 33f)

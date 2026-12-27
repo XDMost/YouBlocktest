@@ -311,8 +311,8 @@ object BrickCatalog {
             typeId = "when_broadcast",
             category = BrickCategory.EVENT,
             shape = BrickShape.HAT,
-            templateRu = "Когда получено {msg}",
-            templateEn = "When receiving {msg}",
+            templateRu = "Когда получена функция {msg}",
+            templateEn = "When function {msg} is received",
             params = listOf(
                 BrickParamDef("msg", "Сообщение", "Message", BrickParamType.TEXT, "Привет")
             )
@@ -341,8 +341,8 @@ object BrickCatalog {
             typeId = "broadcast",
             category = BrickCategory.EVENT,
             shape = BrickShape.STACK,
-            templateRu = "Отправить {msg}",
-            templateEn = "Broadcast {msg}",
+            templateRu = "Отправить функцию {msg}",
+            templateEn = "Broadcast function {msg}",
             params = listOf(
                 BrickParamDef("msg", "Сообщение", "Message", BrickParamType.TEXT, "Привет")
             )
@@ -424,8 +424,8 @@ object BrickCatalog {
             typeId = "start_scene",
             category = BrickCategory.CONTROL,
             shape = BrickShape.STACK,
-            templateRu = "Начать сцену {scene}",
-            templateEn = "Start scene {scene}",
+            templateRu = "Перейти на сцену {scene}",
+            templateEn = "Go to scene {scene}",
             params = listOf(
                 BrickParamDef("scene", "Сцена", "Scene", BrickParamType.SCENE, "Сцена 1")
             )
@@ -726,6 +726,16 @@ object BrickCatalog {
                     )
                 ),
                 BrickParamDef("image", "Изображение", "Image", BrickParamType.LOOK, "Образ 1")
+            )
+        ),
+        BrickTypeDef(
+            typeId = "set_background",
+            category = BrickCategory.LOOKS,
+            shape = BrickShape.STACK,
+            templateRu = "Задать цвет фона {color}",
+            templateEn = "Set background color {color}",
+            params = listOf(
+                BrickParamDef("color", "Цвет", "Color", BrickParamType.TEXT, "#000000")
             )
         ),
 
