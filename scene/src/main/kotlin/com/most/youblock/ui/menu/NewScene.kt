@@ -19,6 +19,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import com.most.youblock.common.LanguageManager
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -26,6 +27,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -62,6 +64,24 @@ fun NewSceneDialog(
     var sceneName by remember { mutableStateOf(if (autofillEnabled) suggestedName else "") }
     var sceneNote by remember { mutableStateOf("") }
     var is3D by remember { mutableStateOf(false) }
+    val betaContext = LocalContext.current
+    val betaPrefs = remember { betaContext.getSharedPreferences("youblock_prefs", android.content.Context.MODE_PRIVATE) }
+    var showBeta by remember { mutableStateOf(false) }
+    var betaDontShow by remember { mutableStateOf(false) }
+    val onPick3d = {
+        is3D = true
+        if (!betaPrefs.getBoolean("beta3d_hidden", false)) showBeta = true
+    }
+    if (showBeta) {
+        BetaNoticeDialog(
+            dontShow = betaDontShow,
+            onDontShowChange = { betaDontShow = it },
+            onClose = {
+                if (betaDontShow) betaPrefs.edit().putBoolean("beta3d_hidden", true).apply()
+                showBeta = false
+            }
+        )
+    }
     var selectedImageUri by remember { mutableStateOf<Uri?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     val nameTaken = sceneName.trim().isNotEmpty() && isNameTaken(sceneName.trim())
@@ -130,10 +150,10 @@ fun NewSceneDialog(
                         modifier = Modifier.weight(1f).clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null
-                        ) { is3D = true },
+                        ) { onPick3d() },
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        CustomCheckBox(checked = is3D, onCheckedChange = { is3D = true })
+                        CustomCheckBox(checked = is3D, onCheckedChange = { onPick3d() })
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(LanguageManager.get("mode_3d"), color = textSecondary, fontSize = 14.sp, fontFamily = buttonFont)
                     }
@@ -202,4 +222,30 @@ fun SceneInputFieldsBlock(
             modifier = Modifier.fillMaxWidth()
         )
     }
+}
+@Composable
+private fun BetaNoticeDialog(
+    dontShow: Boolean,
+    onDontShowChange: (Boolean) -> Unit,
+    onClose: () -> Unit
+) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(LanguageManager.get("beta_3d_title")) },
+        text = {
+            Column {
+                Text(LanguageManager.get("beta_3d_text"))
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.material3.Checkbox(checked = dontShow, onCheckedChange = onDontShowChange)
+                    Text(LanguageManager.get("beta_dont_show"))
+                }
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(onClick = onClose) {
+                Text(LanguageManager.get("ok"))
+            }
+        }
+    )
 }

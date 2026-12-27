@@ -90,8 +90,8 @@ fun FormulaEditorDialog(
     val titleFont = FontFamily(Font(R.font.russo_one, FontWeight.Normal))
     val bodyFont = FontFamily(Font(R.font.aminahs_bold, FontWeight.Normal))
 
-    var field by remember(initialValue) {
     var showRgb by remember { mutableStateOf(false) }
+    var field by remember(initialValue) {
         mutableStateOf(
             TextFieldValue(
                 text = initialValue,

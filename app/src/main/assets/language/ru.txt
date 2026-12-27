@@ -202,3 +202,7 @@ shape_name_square=Квадрат
 shape_name_circle=Круг
 shape_name_triangle=Треугольник
 shape_name_cylinder=Цилиндр
+beta_3d_title=BETA
+beta_3d_text=Функция создания 3D проектов все ещё находится в бета версии, поэтому могут быть баги или другие проблемы.
+beta_dont_show=Больше не показывать
+ok=ОК
