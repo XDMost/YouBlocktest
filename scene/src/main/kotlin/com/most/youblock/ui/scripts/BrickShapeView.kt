@@ -116,6 +116,9 @@ fun PocketBrickView(
     isDragging: Boolean = false,
     isFrozen: Boolean = false,
     showDragHandle: Boolean = false,
+    isCollapsed: Boolean = false,
+    hiddenCount: Int = 0,
+    showCollapseArrow: Boolean = false,
     onParamClick: ((BrickParamDef) -> Unit)? = null
 ) {
     val bodyFont = FontFamily(Font(R.font.aminahs_bold, FontWeight.Normal))
@@ -300,6 +303,52 @@ fun PocketBrickView(
                                 )
                             }
                         }
+                    }
+                }
+            }
+
+            if (showCollapseArrow && !compact) {
+                Spacer(modifier = Modifier.width(6.dp))
+                if (isCollapsed && hiddenCount > 0) {
+                    Box(
+                        modifier = Modifier
+                            .background(Color.Black.copy(alpha = 0.28f), RoundedCornerShape(8.dp))
+                            .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 6.dp, vertical = 1.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = hiddenCount.toString(),
+                            color = Color.White.copy(alpha = 0.92f),
+                            fontSize = 11.sp,
+                            fontFamily = bodyFont
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(4.dp))
+                }
+                Box(
+                    modifier = Modifier.size(width = 24.dp, height = 24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Canvas(modifier = Modifier.size(12.dp)) {
+                        val p = if (isCollapsed) {
+                            Path().apply {
+                                moveTo(size.width * 0.3f, size.height * 0.14f)
+                                lineTo(size.width * 0.78f, size.height * 0.5f)
+                                lineTo(size.width * 0.3f, size.height * 0.86f)
+                            }
+                        } else {
+                            Path().apply {
+                                moveTo(size.width * 0.14f, size.height * 0.3f)
+                                lineTo(size.width * 0.5f, size.height * 0.78f)
+                                lineTo(size.width * 0.86f, size.height * 0.3f)
+                            }
+                        }
+                        drawPath(
+                            path = p,
+                            color = Color.White.copy(alpha = 0.9f),
+                            style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        )
                     }
                 }
             }

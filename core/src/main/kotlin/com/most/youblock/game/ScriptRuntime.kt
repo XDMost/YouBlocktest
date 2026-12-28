@@ -1074,13 +1074,19 @@ class ScriptEngine(
         val obj = fiber.owner
         val idx = fiber.pc
 
-        // Замороженный блок пропускается (если это начало цикла/условия — пропускаем весь блок)
+        // Замороженный блок пропускается (если это начало цикла/условия — пропускаем весь блок, включая «Иначе»)
         if (brick.frozen) {
-            val jump = fiber.stack.jumpForward.getOrElse(idx) { -1 }
-            fiber.pc = if (jump >= 0 && (brick.typeId == "repeat" || brick.typeId == "forever" || brick.typeId == "if_cond")) {
-                jump + 1
+            var jump = fiber.stack.jumpForward.getOrElse(idx) { -1 }
+            if (jump >= 0 && (brick.typeId == "repeat" || brick.typeId == "forever" || brick.typeId == "if_cond" || brick.typeId == "if_else")) {
+                if ((brick.typeId == "if_cond" || brick.typeId == "if_else") &&
+                    fiber.stack.bricks.getOrNull(jump)?.typeId == "else_branch"
+                ) {
+                    val endAfterElse = fiber.stack.jumpForward.getOrElse(jump) { -1 }
+                    if (endAfterElse >= 0) jump = endAfterElse
+                }
+                fiber.pc = jump + 1
             } else {
-                idx + 1
+                fiber.pc = idx + 1
             }
             return false
         }
@@ -1126,16 +1132,16 @@ class ScriptEngine(
                 fiber.loops.add(LoopFrame(startIndex = idx, remaining = 0, isForever = true))
                 fiber.pc++
             }
-            "if_cond" -> {
+            "if_cond", "if_else" -> {
                 if (evaluateCondition(obj, brick.str("cond"))) {
                     fiber.pc++
                 } else {
-                    val jump = fiber.stack.jumpForward[idx]
+                    val jump = fiber.stack.jumpForward.getOrElse(idx) { -1 }
                     fiber.pc = if (jump >= 0) jump + 1 else idx + 1
                 }
             }
             "else_branch" -> {
-                val jump = fiber.stack.jumpForward[idx]
+                val jump = fiber.stack.jumpForward.getOrElse(idx) { -1 }
                 fiber.pc = if (jump >= 0) jump + 1 else idx + 1
             }
             "end_loop" -> {
@@ -2508,17 +2514,27 @@ class ScriptEngine(
 
         for (i in 0 until n) {
             when (bricks[i].typeId) {
-                "repeat", "forever", "if_cond" -> {
+                "repeat", "forever", "if_cond", "if_else" -> {
                     openStarts.addLast(i)
                 }
                 "else_branch" -> {
                     val ifIdx = openStarts.lastOrNull()
-                    if (ifIdx != null && bricks[ifIdx].typeId == "if_cond") {
+                    if (ifIdx != null &&
+                        (bricks[ifIdx].typeId == "if_cond" || bricks[ifIdx].typeId == "if_else") &&
+                        jumpForward[ifIdx] == -1
+                    ) {
                         jumpForward[ifIdx] = i
                         openElse.addLast(i)
                     }
                 }
                 "end_loop" -> {
+                    while (openStarts.isNotEmpty() &&
+                        bricks[openStarts.last()].typeId != "repeat" &&
+                        bricks[openStarts.last()].typeId != "forever"
+                    ) {
+                        val stray = openStarts.removeLast()
+                        if (jumpForward[stray] == -1) jumpForward[stray] = i
+                    }
                     val startIdx = openStarts.lastOrNull()
                     if (startIdx != null && (bricks[startIdx].typeId == "repeat" || bricks[startIdx].typeId == "forever")) {
                         openStarts.removeLast()
@@ -2527,8 +2543,15 @@ class ScriptEngine(
                     }
                 }
                 "end_if" -> {
+                    while (openStarts.isNotEmpty() &&
+                        bricks[openStarts.last()].typeId != "if_cond" &&
+                        bricks[openStarts.last()].typeId != "if_else"
+                    ) {
+                        val stray = openStarts.removeLast()
+                        if (jumpForward[stray] == -1) jumpForward[stray] = i
+                    }
                     val startIdx = openStarts.lastOrNull()
-                    if (startIdx != null && bricks[startIdx].typeId == "if_cond") {
+                    if (startIdx != null && (bricks[startIdx].typeId == "if_cond" || bricks[startIdx].typeId == "if_else")) {
                         openStarts.removeLast()
                         if (jumpForward[startIdx] == -1) {
                             jumpForward[startIdx] = i

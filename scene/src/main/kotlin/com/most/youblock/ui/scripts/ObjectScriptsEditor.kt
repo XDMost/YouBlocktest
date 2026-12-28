@@ -199,12 +199,38 @@ fun ObjectScriptsEditor(
     var dropInsertIndex by remember { mutableIntStateOf(-1) }
     var autoScrollAmount by remember { mutableFloatStateOf(0f) }
     var scrollTick by remember { mutableIntStateOf(0) }
+    var collapsedBlockIds by remember(objectDir) { mutableStateOf<Set<String>>(emptySet()) }
 
     val blocksRef by rememberUpdatedState(blocks)
     val layoutBlocks = remember(blocks, isStandaloneScript) {
         BrickCatalog.computeLayout(blocks, isGlobal = isStandaloneScript)
     }
-    val layoutRef by rememberUpdatedState(layoutBlocks)
+    val visibleLayoutBlocks = remember(layoutBlocks, blocks, collapsedBlockIds) {
+        if (collapsedBlockIds.isEmpty()) {
+            layoutBlocks
+        } else {
+            val result = ArrayList<LayoutScriptBlock>(layoutBlocks.size)
+            var skipUntil = -1
+            for (item in layoutBlocks) {
+                if (item.index <= skipUntil) continue
+                val isCollapsedCap = item.def.shape == BrickShape.CAP_START &&
+                    collapsedBlockIds.contains(item.block.id)
+                if (isCollapsedCap) {
+                    val endIdx = BrickCatalog.findMatchingEndIndex(blocks, item.index)
+                    if (endIdx != null && endIdx > item.index) {
+                        val nextAfterEnd = layoutBlocks.firstOrNull { it.index == endIdx + 1 }
+                        val endsStack = nextAfterEnd == null || nextAfterEnd.def.shape == BrickShape.HAT
+                        result.add(item.copy(isStackEnd = endsStack))
+                        skipUntil = endIdx
+                        continue
+                    }
+                }
+                result.add(item)
+            }
+            result
+        }
+    }
+    val layoutRef by rememberUpdatedState(visibleLayoutBlocks)
     val varsFromBlocks = remember(blocks) {
         blocks.mapNotNull { b ->
             when (b.typeId) {
@@ -369,8 +395,8 @@ fun ObjectScriptsEditor(
     }
 
     LaunchedEffect(scrollTick) {
-        if (scrollTick > 0 && blocks.isNotEmpty()) {
-            listState.animateScrollToItem(blocks.lastIndex)
+        if (scrollTick > 0 && visibleLayoutBlocks.isNotEmpty()) {
+            listState.animateScrollToItem(visibleLayoutBlocks.lastIndex)
         }
     }
 
@@ -1222,15 +1248,21 @@ fun ObjectScriptsEditor(
 
                                         val visible = listState.layoutInfo.visibleItemsInfo
                                         if (visible.isNotEmpty()) {
-                                            var rawInsert = visible.last().index + 1
+                                            val curLayout = layoutRef
+                                            var rawVisibleInsert = visible.last().index + 1
                                             for (info in visible) {
                                                 val mid = info.offset + info.size * 0.5f
                                                 if (dragPointerY < mid) {
-                                                    rawInsert = info.index
+                                                    rawVisibleInsert = info.index
                                                     break
                                                 }
                                             }
-                                            val clamped = rawInsert.coerceIn(0, currentList.size)
+                                            val rawBlockInsert = when {
+                                                rawVisibleInsert >= curLayout.size -> currentList.size
+                                                rawVisibleInsert <= 0 -> curLayout.firstOrNull()?.index ?: 0
+                                                else -> curLayout[rawVisibleInsert].index
+                                            }
+                                            val clamped = rawBlockInsert.coerceIn(0, currentList.size)
                                             // Не позволяем вставлять группу внутрь самой себя
                                             val safeInsert = if (clamped in (range.first + 1)..range.last) {
                                                 range.first
@@ -1300,10 +1332,19 @@ fun ObjectScriptsEditor(
                         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 100.dp)
                     ) {
                         itemsIndexed(
-                            items = layoutBlocks,
+                            items = visibleLayoutBlocks,
                             key = { _, item -> item.block.id }
-                        ) { _, item ->
+                        ) { visibleIdx, item ->
                             val isDeadStructural = BrickCatalog.isStructural(item.def.typeId)
+                            val canCollapse = item.def.shape == BrickShape.CAP_START &&
+                                BrickCatalog.findMatchingEndIndex(blocks, item.index) != null
+                            val isCollapsed = canCollapse && collapsedBlockIds.contains(item.block.id)
+                            val hiddenCount = if (isCollapsed) {
+                                val endIdx = BrickCatalog.findMatchingEndIndex(blocks, item.index)
+                                if (endIdx != null && endIdx > item.index) {
+                                    (item.index + 1 until endIdx).count { !BrickCatalog.isStructural(blocks[it].typeId) }
+                                } else 0
+                            } else 0
                             val isDragging = item.block.id == draggingBlockId
                             val inGroup = draggingGroupIds.contains(item.block.id)
                             val origin = dragOriginRange
@@ -1313,9 +1354,9 @@ fun ObjectScriptsEditor(
                                 dropInsertIndex !in origin.first..(origin.last + 1)
                             val showInsertAfter = draggingBlockId != null &&
                                 origin != null &&
-                                item.index == layoutBlocks.lastIndex &&
-                                dropInsertIndex == layoutBlocks.size &&
-                                origin.last != layoutBlocks.lastIndex
+                                visibleIdx == visibleLayoutBlocks.lastIndex &&
+                                dropInsertIndex == blocks.size &&
+                                origin.last != blocks.lastIndex
                             val topGap = if (item.def.shape == BrickShape.HAT && item.index > 0) 22.dp else 0.dp
                             val bottomOverlapPx = if (!item.isStackEnd) snapOverlapPx else 0
                             val indentDp = (item.indentLevel * 18).dp
@@ -1411,6 +1452,9 @@ fun ObjectScriptsEditor(
                                     isDragging = isDragging,
                                     isFrozen = item.block.frozen,
                                     showDragHandle = !isDeadStructural,
+                                    isCollapsed = isCollapsed,
+                                    hiddenCount = hiddenCount,
+                                    showCollapseArrow = canCollapse,
                                     onParamClick = if (isDeadStructural) null else { paramDef ->
                                         if (draggingBlockId == null) {
                                             if (paramDef.type.usesMiniPicker()) {
@@ -1421,6 +1465,32 @@ fun ObjectScriptsEditor(
                                         }
                                     }
                                 )
+                                if (canCollapse) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.CenterEnd)
+                                            .padding(end = 18.dp, bottom = 6.dp)
+                                            .size(48.dp)
+                                            .clip(CircleShape)
+                                            .clickable {
+                                                if (draggingBlockId == null) {
+                                                    collapsedBlockIds = if (isCollapsed) {
+                                                        collapsedBlockIds - item.block.id
+                                                    } else {
+                                                        collapsedBlockIds + item.block.id
+                                                    }
+                                                }
+                                            }
+                                            .semantics {
+                                                contentDescription = if (isCollapsed) {
+                                                    if (isEn) "Expand branch" else "Развернуть ветку"
+                                                } else {
+                                                    if (isEn) "Collapse branch" else "Свернуть ветку"
+                                                }
+                                            }
+                                            .testTag("script_brick_collapse_${item.index}")
+                                    )
+                                }
                             }
                         }
                     }

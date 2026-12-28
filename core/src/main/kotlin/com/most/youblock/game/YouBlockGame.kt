@@ -1673,7 +1673,7 @@ class YouBlockGame(
                 }
                 if (!inStart || brick.frozen) continue
                 when (brick.typeId) {
-                    "repeat", "forever", "if_cond" -> {
+                    "repeat", "forever", "if_cond", "if_else" -> {
                         depth++
                         continue
                     }

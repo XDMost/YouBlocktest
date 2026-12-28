@@ -920,9 +920,10 @@ object BrickCatalog {
             typeId = "set_text",
             category = BrickCategory.DATA,
             shape = BrickShape.STACK,
-            templateRu = "Задать текст {text}",
-            templateEn = "Set text {text}",
+            templateRu = "Задать текст {target}: {text}",
+            templateEn = "Set text {target}: {text}",
             params = listOf(
+                BrickParamDef("target", "Имя", "Name", BrickParamType.TEXT, "текст1"),
                 BrickParamDef("text", "Текст", "Text", BrickParamType.TEXT, "Текст")
             ),
             subcategory = BrickSubcategory.TEXT
@@ -931,9 +932,10 @@ object BrickCatalog {
             typeId = "change_text",
             category = BrickCategory.DATA,
             shape = BrickShape.STACK,
-            templateRu = "Добавить к тексту {text}",
-            templateEn = "Append to text {text}",
+            templateRu = "Добавить к тексту {target}: {text}",
+            templateEn = "Append to text {target}: {text}",
             params = listOf(
+                BrickParamDef("target", "Имя", "Name", BrickParamType.TEXT, "текст1"),
                 BrickParamDef("text", "Текст", "Text", BrickParamType.TEXT, "!")
             ),
             subcategory = BrickSubcategory.TEXT
@@ -942,9 +944,10 @@ object BrickCatalog {
             typeId = "show_text",
             category = BrickCategory.DATA,
             shape = BrickShape.STACK,
-            templateRu = "Показать текст в X: {x} Y: {y}",
-            templateEn = "Show text at X: {x} Y: {y}",
+            templateRu = "Показать текст {target} в X: {x} Y: {y}",
+            templateEn = "Show text {target} at X: {x} Y: {y}",
             params = listOf(
+                BrickParamDef("target", "Имя", "Name", BrickParamType.TEXT, "текст1"),
                 BrickParamDef("x", "X", "X", BrickParamType.NUMBER, "0"),
                 BrickParamDef("y", "Y", "Y", BrickParamType.NUMBER, "200")
             ),
@@ -954,17 +957,21 @@ object BrickCatalog {
             typeId = "hide_text",
             category = BrickCategory.DATA,
             shape = BrickShape.STACK,
-            templateRu = "Скрыть текст",
-            templateEn = "Hide text",
+            templateRu = "Скрыть текст {target}",
+            templateEn = "Hide text {target}",
+            params = listOf(
+                BrickParamDef("target", "Имя", "Name", BrickParamType.TEXT, "текст1")
+            ),
             subcategory = BrickSubcategory.TEXT
         ),
         BrickTypeDef(
             typeId = "set_text_pos",
             category = BrickCategory.DATA,
             shape = BrickShape.STACK,
-            templateRu = "Позиция текста X: {x} Y: {y}",
-            templateEn = "Text position X: {x} Y: {y}",
+            templateRu = "Позиция текста {target} X: {x} Y: {y}",
+            templateEn = "Position of text {target} X: {x} Y: {y}",
             params = listOf(
+                BrickParamDef("target", "Имя", "Name", BrickParamType.TEXT, "текст1"),
                 BrickParamDef("x", "X", "X", BrickParamType.NUMBER, "0"),
                 BrickParamDef("y", "Y", "Y", BrickParamType.NUMBER, "200")
             ),
@@ -974,9 +981,10 @@ object BrickCatalog {
             typeId = "set_text_size",
             category = BrickCategory.DATA,
             shape = BrickShape.STACK,
-            templateRu = "Размер текста = {size}",
-            templateEn = "Text size = {size}",
+            templateRu = "Размер текста {target} = {size}",
+            templateEn = "Size of text {target} = {size}",
             params = listOf(
+                BrickParamDef("target", "Имя", "Name", BrickParamType.TEXT, "текст1"),
                 BrickParamDef("size", "Размер", "Size", BrickParamType.NUMBER, "28")
             ),
             subcategory = BrickSubcategory.TEXT
@@ -985,9 +993,10 @@ object BrickCatalog {
             typeId = "set_text_font",
             category = BrickCategory.DATA,
             shape = BrickShape.STACK,
-            templateRu = "Шрифт текста = {font}",
-            templateEn = "Text font = {font}",
+            templateRu = "Шрифт текста {target} = {font}",
+            templateEn = "Font of text {target} = {font}",
             params = listOf(
+                BrickParamDef("target", "Имя", "Name", BrickParamType.TEXT, "текст1"),
                 BrickParamDef("font", "Шрифт", "Font", BrickParamType.FONT, "По умолчанию")
             ),
             subcategory = BrickSubcategory.TEXT
@@ -996,9 +1005,10 @@ object BrickCatalog {
             typeId = "set_text_color",
             category = BrickCategory.DATA,
             shape = BrickShape.STACK,
-            templateRu = "Цвет текста = {color}",
-            templateEn = "Text color = {color}",
+            templateRu = "Цвет текста {target} = {color}",
+            templateEn = "Color of text {target} = {color}",
             params = listOf(
+                BrickParamDef("target", "Имя", "Name", BrickParamType.TEXT, "текст1"),
                 BrickParamDef("color", "Цвет", "Color", BrickParamType.TEXT, "#FFFFFF")
             ),
             subcategory = BrickSubcategory.TEXT
