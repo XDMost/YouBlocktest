@@ -344,7 +344,7 @@ class YouBlockGame(
         val scene: LoadedScene,
         val textures: MutableList<Texture>,
         val allStates: MutableList<ObjectRuntimeState>,
-        val decals: List<Pair<ObjectRuntimeState, Decal>>,
+        val decals: MutableList<Pair<ObjectRuntimeState, Decal>>,
         val models: MutableList<Pair<ObjectRuntimeState, ModelInstance>>,
         val loadedModels: MutableList<Model>,
         val pbrScenes: MutableList<Pair<ObjectRuntimeState, Scene>>,
@@ -1476,6 +1476,9 @@ class YouBlockGame(
                     syncSingleLight(l)
                 }
             },
+            onCloneObject = { source, cloneName ->
+                activeRenderRef?.let { render -> cloneObjectRuntime(render, source, cloneName) }
+            },
             sceneScripts = scene.sceneScripts
             )
         }
@@ -1498,7 +1501,7 @@ class YouBlockGame(
             scene,
             allTextures,
             allStates,
-            decals.sortedBy { it.first }.map { it.second },
+            decals.sortedBy { it.first }.map { it.second }.toMutableList(),
             models,
             loadedModels,
             pbrScenes,
@@ -1677,7 +1680,7 @@ class YouBlockGame(
         val hatTypes = setOf(
             "when_started", "when_tapped", "when_released", "when_screen_tapped", "when_screen_released",
             "when_screen_held", "when_object_tapped", "when_object_released",
-            "when_broadcast", "when_condition", "when_collides"
+            "when_broadcast", "when_clone_started", "when_condition", "when_collides"
         )
 
         fun resolveTargets(owner: ObjectRuntimeState?, rawTarget: String): List<ObjectRuntimeState> {
@@ -3769,7 +3772,9 @@ class YouBlockGame(
                 }
                 r.models.removeAll { it.first === st }
                 r.pbrScenes.removeAll { it.first === st }
+                r.decals.removeAll { it.first === st }
                 r.allStates.remove(st)
+                r.scriptEngine.onObjectRemoved(st)
             }
         }
 
@@ -4347,6 +4352,78 @@ class YouBlockGame(
             addErrorCube(obj, r.loadedModels, r.models, r.allStates)
             r.allStates.lastOrNull()
         }
+    }
+
+    private var cloneSeq = 0L
+
+    private fun copyCloneState(
+        clonedSceneObj: SceneObject,
+        source: ObjectRuntimeState,
+        decal: Decal? = null,
+        modelInstance: ModelInstance? = null,
+        pbrScene: Scene? = null,
+        pbrInManager: Boolean = false,
+        layerOrder: Int = source.layerOrder
+    ): ObjectRuntimeState = ObjectRuntimeState(
+        sceneObject = clonedSceneObj,
+        baseScale = source.baseScale,
+        baseWidth = source.baseWidth,
+        baseHeight = source.baseHeight,
+        baseDepth = source.baseDepth,
+        decal = decal,
+        modelInstance = modelInstance,
+        pbrScene = pbrScene,
+        pbrInManager = pbrInManager,
+        modelFitScale = source.modelFitScale,
+        modelCenter = Vector3(source.modelCenter),
+        layerOrder = layerOrder,
+        meshCollider = source.meshCollider
+    )
+
+    private fun cloneObjectRuntime(
+        r: SceneRender,
+        source: ObjectRuntimeState,
+        cloneName: String
+    ): ObjectRuntimeState? {
+        if (!r.allStates.contains(source)) return null
+        val resolvedName = cloneName.trim().ifBlank { source.name }
+        val clonedSceneObj = source.sceneObject.copy(
+            id = "__clone__:${source.sceneObject.id}:${++cloneSeq}",
+            name = resolvedName
+        )
+
+        val srcDecal = source.decal
+        if (srcDecal != null) {
+            val reg = TextureRegion(srcDecal.textureRegion)
+            val decal = Decal.newDecal(source.baseWidth, source.baseHeight, reg, GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA)
+            val st = copyCloneState(clonedSceneObj, source, decal = decal, layerOrder = r.decals.size)
+            st.applyTransform()
+            r.allStates.add(st)
+            r.decals.add(st to decal)
+            return st
+        }
+        val srcPbr = source.pbrScene
+        if (srcPbr != null) {
+            val mgr = ensurePbrManager()
+            r.pbrManager = mgr
+            val newScene = Scene(ModelInstance(srcPbr.modelInstance.model))
+            mgr.addScene(newScene)
+            val st = copyCloneState(clonedSceneObj, source, pbrScene = newScene, pbrInManager = true)
+            st.applyTransform()
+            r.allStates.add(st)
+            r.pbrScenes.add(st to newScene)
+            return st
+        }
+        val srcModel = source.modelInstance
+        if (srcModel != null) {
+            val inst = ModelInstance(srcModel.model)
+            val st = copyCloneState(clonedSceneObj, source, modelInstance = inst)
+            st.applyTransform()
+            r.allStates.add(st)
+            r.models.add(st to inst)
+            return st
+        }
+        return null
     }
 
     // ---------- Отрисовка мира ----------

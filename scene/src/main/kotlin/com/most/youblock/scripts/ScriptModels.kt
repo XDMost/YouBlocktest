@@ -274,6 +274,16 @@ object BrickCatalog {
             templateEn = "When scene starts"
         ),
         BrickTypeDef(
+            typeId = "when_clone_started",
+            category = BrickCategory.EVENT,
+            shape = BrickShape.HAT,
+            templateRu = "Когда начинает как клон \"{name}\"",
+            templateEn = "When starts as clone \"{name}\"",
+            params = listOf(
+                BrickParamDef("name", "Имя клона", "Clone name", BrickParamType.TEXT, "Клон 1")
+            )
+        ),
+        BrickTypeDef(
             typeId = "when_tapped",
             category = BrickCategory.EVENT,
             shape = BrickShape.HAT,
@@ -486,10 +496,10 @@ object BrickCatalog {
             typeId = "clone_self",
             category = BrickCategory.CONTROL,
             shape = BrickShape.STACK,
-            templateRu = "Создать клон {target}",
-            templateEn = "Create clone of {target}",
+            templateRu = "Клонировать меня \"{name}\"",
+            templateEn = "Clone myself \"{name}\"",
             params = listOf(
-                BrickParamDef("target", "Объект", "Object", BrickParamType.TEXT, "меня")
+                BrickParamDef("name", "Имя клона", "Clone name", BrickParamType.TEXT, "Клон 1")
             )
         ),
 

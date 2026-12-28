@@ -409,6 +409,7 @@ class ScriptEngine(
     private val onSetLightColor: (name: String, color: String) -> Unit = { _, _ -> },
     private val onSetLightIntensity: (name: String, intensity: Float, range: Float) -> Unit = { _, _, _ -> },
     private val onToggleLight: (name: String, enabled: Boolean) -> Unit = { _, _ -> },
+    private val onCloneObject: (source: ObjectRuntimeState, cloneName: String) -> ObjectRuntimeState? = { _, _ -> null },
     sceneScripts: List<SceneScriptFile> = emptyList()
 ) {
     companion object {
@@ -416,14 +417,18 @@ class ScriptEngine(
         private const val MAX_ACTIVE_MUSICS = 8
         private const val MAX_SAME_SOUND_CONCURRENT = 2
         private const val MUSIC_START_GRACE_MS = 180L
+        private const val MAX_CLONES = 100
         private val HAT_TYPES = setOf(
             "when_started", "when_tapped", "when_released", "when_screen_tapped", "when_screen_released",
             "when_screen_held", "when_object_tapped", "when_object_released",
-            "when_broadcast", "when_condition", "when_collides"
+            "when_broadcast", "when_clone_started", "when_condition", "when_collides"
         )
     }
 
     private val stacksByObject = HashMap<ObjectRuntimeState, List<CompiledStack>>()
+    private val globalOwners = HashSet<ObjectRuntimeState>()
+    private val mutableObjectLooks = HashMap<ObjectRuntimeState, List<Pair<String, Texture>>>(objectLooks)
+    private val spawnedClones = HashSet<ObjectRuntimeState>()
     private val activeFibers = ArrayList<ScriptFiber>()
     private val pendingSpawn = ArrayList<ScriptFiber>()
     private val conditionLatch = HashMap<Pair<ObjectRuntimeState, CompiledStack>, Boolean>()
@@ -483,6 +488,7 @@ class ScriptEngine(
                     visible = false
                 )
                 stacksByObject[virtualOwner] = compiled
+                globalOwners.add(virtualOwner)
                 totalStacks += compiled.size
             }
         }
@@ -632,6 +638,20 @@ class ScriptEngine(
             state.vx += spec.addVx
             state.vy += spec.addVy
         }
+    }
+
+    /** Очищает скрипты, образы и активные ветки удалённого объекта или клона. */
+    fun onObjectRemoved(state: ObjectRuntimeState) {
+        stacksByObject.remove(state)
+        mutableObjectLooks.remove(state)
+        spawnedClones.remove(state)
+        pressedObjects.remove(state)
+        for (f in activeFibers) {
+            if (f.owner === state) f.finished = true
+        }
+        pendingSpawn.removeAll { it.owner === state }
+        conditionLatch.keys.removeAll { it.first === state }
+        collisionLatch.keys.removeAll { it.first === state }
     }
 
     private fun queuePendingPhysicsIfNamed(rawTarget: String, update: (PendingPhysicsSpec) -> Unit) {
@@ -1259,6 +1279,39 @@ class ScriptEngine(
                 }
                 return true
             }
+            "clone_self" -> {
+                val rawName = brick.str("name").ifBlank { brick.str("target") }
+                val cloneName = evalText(obj, rawName).trim()
+                if (spawnedClones.size < MAX_CLONES) {
+                    val created = onCloneObject(obj, cloneName)
+                    if (created != null) {
+                        spawnedClones.add(created)
+                        val srcStacks = stacksByObject[obj]
+                        if (!srcStacks.isNullOrEmpty()) {
+                            for (stack in srcStacks) {
+                                if (stack.hat.typeId == "when_clone_started") {
+                                    val hatName = evalText(created, stack.hat.str("name")).trim()
+                                    if (hatName.isEmpty() || hatName.equals(cloneName, ignoreCase = true)) {
+                                        spawn(created, stack)
+                                    }
+                                }
+                            }
+                        }
+                        for (gOwner in globalOwners) {
+                            val gStacks = stacksByObject[gOwner] ?: continue
+                            for (stack in gStacks) {
+                                if (stack.hat.typeId == "when_clone_started") {
+                                    val hatName = evalText(created, stack.hat.str("name")).trim()
+                                    if (hatName.isEmpty() || hatName.equals(cloneName, ignoreCase = true)) {
+                                        spawn(created, stack)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                fiber.pc++
+            }
 
             // ---------- Движение ----------
             "place_at" -> {
@@ -1488,7 +1541,7 @@ class ScriptEngine(
                     if (t.modelInstance != null || t.pbrScene != null) {
                         if (targetLook.isNotEmpty()) onSwitchModelLook(t, targetLook)
                     } else {
-                        val looks = objectLooks[t].orEmpty().ifEmpty { lookTextures }
+                        val looks = mutableObjectLooks[t].orEmpty().ifEmpty { lookTextures }
                         val matchIdx = looks.indexOfFirst { it.first.equals(targetLook, ignoreCase = true) }
                             .takeIf { it >= 0 }
                             ?: lookTextures.indexOfFirst { it.first.equals(targetLook, ignoreCase = true) }
@@ -1511,7 +1564,7 @@ class ScriptEngine(
                     if (t.modelInstance != null || t.pbrScene != null) {
                         onNextModelLook(t)
                     } else {
-                        val looks = objectLooks[t].orEmpty().ifEmpty { lookTextures }
+                        val looks = mutableObjectLooks[t].orEmpty().ifEmpty { lookTextures }
                         if (looks.isNotEmpty()) {
                             t.lookIndex = (t.lookIndex + 1) % looks.size
                             t.setTexture(looks[t.lookIndex].second, baseObjectSize)

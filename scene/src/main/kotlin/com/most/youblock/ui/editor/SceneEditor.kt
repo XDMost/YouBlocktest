@@ -180,6 +180,14 @@ fun SceneEditor(
                     }
                     "when_screen_released" -> if (isEn) "Release screen" else "Отп. от экрана"
                     "when_broadcast" -> if (isEn) "Message" else "Сообщение"
+                    "when_clone_started" -> {
+                        val n = params["name"]?.trim().orEmpty()
+                        if (n.isNotEmpty()) {
+                            if (isEn) "Clone: $n" else "Клон: $n"
+                        } else {
+                            if (isEn) "Clone" else "Клон"
+                        }
+                    }
                     "when_condition" -> if (isEn) "Condition" else "Условие"
                     "when_collides" -> if (isEn) "Collision" else "Столкн."
                     else -> def.template(isEn)
