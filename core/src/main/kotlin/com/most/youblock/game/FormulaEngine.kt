@@ -320,7 +320,7 @@ object FormulaEngine {
                 is Token.Str -> Value.Str(t.v)
                 is Token.Var -> {
                     val name = t.name.trim()
-                    resolver(name) ?: resolver(name.lowercase()) ?: Value.Str("*$name*")
+                    resolver(name) ?: resolver(name.lowercase()) ?: Value.Num(0.0)
                 }
                 Token.LParen -> {
                     val v = parseOr()
