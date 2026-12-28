@@ -84,7 +84,7 @@ fun NewProjectDialog(
     val imagePickerLauncher = rememberLauncherForActivityResult(contract = ActivityResultContracts.GetContent()) { uri: Uri? -> if (uri != null) selectedImageUri = uri }
 
     Dialog(onDismissRequest = onDismiss) {
-        BoxWithConstraints(
+        Box(
             modifier = Modifier
                 .fillMaxWidth(if (isLandscape) 0.85f else 0.95f)
                 .widthIn(max = 600.dp)

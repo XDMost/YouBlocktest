@@ -151,7 +151,11 @@ tasks.register('copyPlayerTemplate', Copy) {
     rename { 'player_template.apk' }
 }
 
-tasks.matching { it.name.contains('merge') && it.name.contains('Assets') }.all {
+tasks.matching {
+    (it.name.contains('merge') && it.name.contains('Assets')) ||
+        it.name.contains('Lint') ||
+        it.name.startsWith('lint')
+}.all {
     it.dependsOn 'copyPlayerTemplate'
 }
 
