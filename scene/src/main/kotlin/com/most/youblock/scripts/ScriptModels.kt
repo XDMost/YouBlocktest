@@ -655,6 +655,26 @@ object BrickCatalog {
             )
         ),
         BrickTypeDef(
+            typeId = "set_brightness",
+            category = BrickCategory.LOOKS,
+            shape = BrickShape.STACK,
+            templateRu = "Задать яркость {brightness}%",
+            templateEn = "Set brightness to {brightness}%",
+            params = listOf(
+                BrickParamDef("brightness", "Яркость (%)", "Brightness (%)", BrickParamType.NUMBER, "100")
+            )
+        ),
+        BrickTypeDef(
+            typeId = "change_brightness",
+            category = BrickCategory.LOOKS,
+            shape = BrickShape.STACK,
+            templateRu = "Изменить яркость на {delta}%",
+            templateEn = "Change brightness by {delta}%",
+            params = listOf(
+                BrickParamDef("delta", "Изменение (%)", "Delta (%)", BrickParamType.NUMBER, "10")
+            )
+        ),
+        BrickTypeDef(
             typeId = "say_text",
             category = BrickCategory.LOOKS,
             shape = BrickShape.STACK,
@@ -1211,6 +1231,19 @@ object BrickCatalog {
             subcategory = BrickSubcategory.SIZE_COLOR
         ),
         BrickTypeDef(
+            typeId = "change_scale_xyz",
+            category = BrickCategory.THREE_D,
+            shape = BrickShape.STACK,
+            templateRu = "Изменить размер на X: {dx}% Y: {dy}% Z: {dz}%",
+            templateEn = "Change size by X: {dx}% Y: {dy}% Z: {dz}%",
+            params = listOf(
+                BrickParamDef("dx", "Изменение X (%)", "Delta X (%)", BrickParamType.NUMBER, "10"),
+                BrickParamDef("dy", "Изменение Y (%)", "Delta Y (%)", BrickParamType.NUMBER, "10"),
+                BrickParamDef("dz", "Изменение Z (%)", "Delta Z (%)", BrickParamType.NUMBER, "10")
+            ),
+            subcategory = BrickSubcategory.SIZE_COLOR
+        ),
+        BrickTypeDef(
             typeId = "set_object_color",
             category = BrickCategory.THREE_D,
             shape = BrickShape.STACK,
@@ -1726,6 +1759,8 @@ object BrickCatalog {
             withTarget("set_size", "Размер {target}: {size}%", "Set size of {target} to {size}%"),
             withTarget("change_size", "Изменить размер {target} на {delta}%", "Change size of {target} by {delta}%"),
             withTarget("set_transparency", "Прозрачность {target}: {alpha}%", "Set transparency of {target} to {alpha}%"),
+            withTarget("set_brightness", "Яркость {target}: {brightness}%", "Set brightness of {target} to {brightness}%"),
+            withTarget("change_brightness", "Изменить яркость {target} на {delta}%", "Change brightness of {target} by {delta}%"),
             withTarget("say_text", "{target} говорит: {text}", "{target} says: {text}"),
             withTarget("set_text", "Текст на {target}: {text}", "Set text on {target}: {text}"),
             withTarget("change_text", "Добавить к тексту {target}: {text}", "Append text on {target}: {text}"),
@@ -1747,6 +1782,7 @@ object BrickCatalog {
             withTarget("rotate_z", "Повернуть {target} по Z на {deg}°", "Rotate {target} Z by {deg}°"),
             withTarget("look_at_object", "Повернуть «{selfTarget}» к «{target}»", "Point «{selfTarget}» at «{target}»", key = "selfTarget", defaultVal = "Объект 1"),
             withTarget("set_scale_xyz", "Пропорции {target} X: {sx}% Y: {sy}% Z: {sz}%", "Scale {target} X: {sx}% Y: {sy}% Z: {sz}%"),
+            withTarget("change_scale_xyz", "Изменить размер {target} на X: {dx}% Y: {dy}% Z: {dz}%", "Change size of {target} by X: {dx}% Y: {dy}% Z: {dz}%"),
             // Джойстик
             withTarget("move_with_joystick", "Двигать {target} джойстиком {name} скорость {speed}", "Move {target} with joystick {name} speed {speed}"),
             // Физика (убираем дефолт «Себя» в глобальных скриптах)

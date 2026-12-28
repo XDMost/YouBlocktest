@@ -995,12 +995,12 @@ private fun FormulaCategoryPickerPanel(
             }
             FormulaPickerCat.PROPERTIES -> if (isEn) {
                 listOf(
-                    "x", "y", "z", "size", "direction", "width", "height", "transparency",
+                    "x", "y", "z", "size", "direction", "width", "height", "transparency", "brightness",
                     "object_name", "look_number", "speed_x", "speed_y", "screen_width", "screen_height", "fps"
                 ).map { it to (it to 0) }
             } else {
                 listOf(
-                    "x", "y", "z", "размер", "направление", "ширина", "высота", "прозрачность",
+                    "x", "y", "z", "размер", "направление", "ширина", "высота", "прозрачность", "яркость",
                     "имя_объекта", "номер_образа", "скорость_по_оси_x", "скорость_по_оси_y",
                     "ширина_экрана", "высота_экрана", "fps"
                 ).map { it to (it to 0) }

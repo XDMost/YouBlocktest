@@ -247,6 +247,7 @@ class YouBlockGame(
         val customRotation: Boolean,
         val visible: Boolean,
         val transparencyPercent: Float,
+        val brightnessPercent: Float,
         val layer: Int,
         val physicsEnabled: Boolean,
         val isStaticBody: Boolean,
@@ -1764,6 +1765,16 @@ class YouBlockGame(
                             if (sz != null) t.scaleZPercent = sz
                         }
                     }
+                    "change_scale_xyz" -> {
+                        val dx = plainNum(brick.params["dx"]) ?: 0f
+                        val dy = plainNum(brick.params["dy"]) ?: 0f
+                        val dz = plainNum(brick.params["dz"]) ?: 0f
+                        for (t in targets) {
+                            t.scaleXPercent = (t.scaleXPercent + dx).coerceIn(1f, 5000f)
+                            t.scaleYPercent = (t.scaleYPercent + dy).coerceIn(1f, 5000f)
+                            t.scaleZPercent = (t.scaleZPercent + dz).coerceIn(1f, 5000f)
+                        }
+                    }
                     "set_layer" -> plainNum(brick.params["layer"])?.toInt()?.let { lv ->
                         targets.forEach { it.layer = lv }
                     }
@@ -1784,6 +1795,13 @@ class YouBlockGame(
                         val clamped = a.coerceIn(0f, 100f)
                         targets.forEach { it.transparencyPercent = clamped }
                     }
+                    "set_brightness" -> plainNum(brick.params["brightness"])?.let { br ->
+                        val clamped = br.coerceIn(0f, 200f)
+                        targets.forEach { it.brightnessPercent = clamped }
+                    }
+                    "change_brightness" -> plainNum(brick.params["delta"])?.let { d ->
+                        targets.forEach { it.brightnessPercent = (it.brightnessPercent + d).coerceIn(0f, 200f) }
+                    }
                     "enable_physics" -> {
                         val mode = brick.str("type").trim().lowercase()
                         val isStatic = mode.contains("стат") || mode.contains("static")
@@ -1797,9 +1815,7 @@ class YouBlockGame(
                         val col = resolveScriptColor(brick.str("color"))
                         if (col != null) {
                             for (t in targets) {
-                                t.decal?.setColor(col.r, col.g, col.b, t.alpha())
-                                t.modelInstance?.materials?.forEach { m -> m.set(ColorAttribute.createDiffuse(col)) }
-                                t.pbrScene?.modelInstance?.materials?.forEach { m -> m.set(PBRColorAttribute.createBaseColorFactor(col)) }
+                                t.setBaseColor(col.r, col.g, col.b)
                             }
                         }
                     }
@@ -1870,6 +1886,7 @@ class YouBlockGame(
                 customRotation = st.customRotation,
                 visible = st.visible,
                 transparencyPercent = st.transparencyPercent,
+                brightnessPercent = st.brightnessPercent,
                 layer = st.layer,
                 physicsEnabled = st.physicsEnabled,
                 isStaticBody = st.isStaticBody,
@@ -1991,6 +2008,7 @@ class YouBlockGame(
             st.customRotation = snap.customRotation
             st.visible = snap.visible
             st.transparencyPercent = snap.transparencyPercent
+            st.brightnessPercent = snap.brightnessPercent
             st.layer = snap.layer
             st.physicsEnabled = snap.physicsEnabled
             st.isStaticBody = snap.isStaticBody
@@ -3730,13 +3748,7 @@ class YouBlockGame(
             val col = resolveScriptColor(req.color) ?: continue
             for (st in r.allStates) {
                 if (st.name.equals(req.target, ignoreCase = true)) {
-                    st.decal?.setColor(col.r, col.g, col.b, st.alpha())
-                    st.modelInstance?.materials?.forEach { m ->
-                        m.set(ColorAttribute.createDiffuse(col))
-                    }
-                    st.pbrScene?.modelInstance?.materials?.forEach { m ->
-                        m.set(PBRColorAttribute.createBaseColorFactor(col))
-                    }
+                    st.setBaseColor(col.r, col.g, col.b)
                 }
             }
         }
@@ -3780,6 +3792,7 @@ class YouBlockGame(
         }
         r.models.removeAll { it.first === st }
         st.modelInstance = null
+        st.resetMaterialColorCache()
 
         val lower = modelFile.name().lowercase()
         val bb = BoundingBox()

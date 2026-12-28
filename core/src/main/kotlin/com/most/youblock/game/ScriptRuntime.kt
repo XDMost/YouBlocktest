@@ -7,12 +7,16 @@ import com.badlogic.gdx.files.FileHandle
 import com.badlogic.gdx.graphics.Color
 import com.badlogic.gdx.graphics.Texture
 import com.badlogic.gdx.graphics.g2d.TextureRegion
+import com.badlogic.gdx.graphics.g3d.Material
 import com.badlogic.gdx.graphics.g3d.ModelInstance
+import com.badlogic.gdx.graphics.g3d.attributes.ColorAttribute
 import com.badlogic.gdx.graphics.g3d.decals.Decal
 import com.badlogic.gdx.math.MathUtils
 import com.badlogic.gdx.math.Matrix4
 import com.badlogic.gdx.math.Vector3
+import net.mgsx.gltf.scene3d.attributes.PBRColorAttribute
 import net.mgsx.gltf.scene3d.scene.Scene
+import java.util.IdentityHashMap
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
@@ -43,6 +47,7 @@ class ObjectRuntimeState(
     var directionDeg: Float = 90f - sceneObject.rotation2d,
     var visible: Boolean = true,
     var transparencyPercent: Float = 0f,
+    var brightnessPercent: Float = 100f,
     var speechText: String? = null,
     var overlayText: String? = null,
     var overlayTextVisible: Boolean = true,
@@ -100,6 +105,101 @@ class ObjectRuntimeState(
     fun currentDepth(): Float = baseDepth * (scalePercent / 100f).coerceAtLeast(0.01f) * (scaleZPercent / 100f).coerceAtLeast(0.01f)
     fun alpha(): Float = (1f - transparencyPercent / 100f).coerceIn(0f, 1f)
 
+    private var baseTintR: Float = 1f
+    private var baseTintG: Float = 1f
+    private var baseTintB: Float = 1f
+    private var appliedBrightness: Float = 100f
+    private var brightnessDirty: Boolean = false
+    private val baseDiffuseColors = IdentityHashMap<Material, Color>()
+    private val basePbrColors = IdentityHashMap<Material, Color>()
+    private val baseEmissiveColors = IdentityHashMap<Material, Color?>()
+    private val hasCapturedMaterials = IdentityHashMap<Material, Boolean>()
+
+    fun resetMaterialColorCache() {
+        baseDiffuseColors.clear()
+        basePbrColors.clear()
+        baseEmissiveColors.clear()
+        hasCapturedMaterials.clear()
+        appliedBrightness = 100f
+        brightnessDirty = brightnessPercent != 100f
+    }
+
+    fun setBaseColor(r: Float, g: Float, b: Float) {
+        baseTintR = r.coerceIn(0f, 1f)
+        baseTintG = g.coerceIn(0f, 1f)
+        baseTintB = b.coerceIn(0f, 1f)
+        val col = Color(baseTintR, baseTintG, baseTintB, 1f)
+        decal?.setColor(baseTintR, baseTintG, baseTintB, alpha())
+        modelInstance?.materials?.forEach { m ->
+            baseDiffuseColors[m] = Color(col)
+            m.set(ColorAttribute.createDiffuse(col))
+        }
+        pbrScene?.modelInstance?.materials?.forEach { m ->
+            basePbrColors[m] = Color(col)
+            m.set(PBRColorAttribute.createBaseColorFactor(col))
+        }
+        brightnessDirty = true
+        applyBrightnessIfNeeded()
+    }
+
+    private fun applyBrightnessIfNeeded() {
+        if (!brightnessDirty && abs(appliedBrightness - brightnessPercent) < 0.001f) return
+        val bp = brightnessPercent.coerceIn(0f, 200f)
+        val mul = (bp / 100f).coerceIn(0f, 1f)
+        val glow = ((bp - 100f) / 100f).coerceIn(0f, 1f)
+
+        decal?.setColor(baseTintR * mul, baseTintG * mul, baseTintB * mul, alpha())
+
+        modelInstance?.materials?.forEach { m ->
+            if (!hasCapturedMaterials.containsKey(m)) {
+                hasCapturedMaterials[m] = true
+                val d = (m.get(ColorAttribute.Diffuse) as? ColorAttribute)?.color
+                baseDiffuseColors[m] = if (d != null) Color(d) else Color(Color.WHITE)
+                val em = (m.get(ColorAttribute.Emissive) as? ColorAttribute)?.color
+                baseEmissiveColors[m] = em?.let { Color(it) }
+            }
+            val bd = baseDiffuseColors[m] ?: Color.WHITE
+            m.set(ColorAttribute.createDiffuse(bd.r * mul, bd.g * mul, bd.b * mul, bd.a))
+            val be = baseEmissiveColors[m]
+            if (glow > 0.001f) {
+                val er = ((be?.r ?: 0f) + glow).coerceIn(0f, 1f)
+                val eg = ((be?.g ?: 0f) + glow).coerceIn(0f, 1f)
+                val eb = ((be?.b ?: 0f) + glow).coerceIn(0f, 1f)
+                m.set(ColorAttribute.createEmissive(er, eg, eb, 1f))
+            } else if (be != null) {
+                m.set(ColorAttribute.createEmissive(be.r, be.g, be.b, be.a))
+            } else {
+                m.remove(ColorAttribute.Emissive)
+            }
+        }
+
+        pbrScene?.modelInstance?.materials?.forEach { m ->
+            if (!hasCapturedMaterials.containsKey(m)) {
+                hasCapturedMaterials[m] = true
+                val p = (m.get(PBRColorAttribute.BaseColorFactor) as? PBRColorAttribute)?.color
+                basePbrColors[m] = if (p != null) Color(p) else Color(Color.WHITE)
+                val em = (m.get(ColorAttribute.Emissive) as? ColorAttribute)?.color
+                baseEmissiveColors[m] = em?.let { Color(it) }
+            }
+            val bpCol = basePbrColors[m] ?: Color.WHITE
+            m.set(PBRColorAttribute.createBaseColorFactor(Color(bpCol.r * mul, bpCol.g * mul, bpCol.b * mul, bpCol.a)))
+            val be = baseEmissiveColors[m]
+            if (glow > 0.001f) {
+                val er = ((be?.r ?: 0f) + glow).coerceIn(0f, 1f)
+                val eg = ((be?.g ?: 0f) + glow).coerceIn(0f, 1f)
+                val eb = ((be?.b ?: 0f) + glow).coerceIn(0f, 1f)
+                m.set(ColorAttribute.createEmissive(er, eg, eb, 1f))
+            } else if (be != null) {
+                m.set(ColorAttribute.createEmissive(be.r, be.g, be.b, be.a))
+            } else {
+                m.remove(ColorAttribute.Emissive)
+            }
+        }
+
+        appliedBrightness = bp
+        brightnessDirty = false
+    }
+
     fun applyTransform() {
         val uniform = (scalePercent / 100f).coerceAtLeast(0.01f)
         val sx = uniform * (scaleXPercent / 100f).coerceAtLeast(0.01f)
@@ -112,8 +212,10 @@ class ObjectRuntimeState(
             d.setPosition(x, y, z)
             // При directionDeg = 90° объект стоит прямо (0° поворота вокруг Z)
             d.setRotationZ(90f - directionDeg)
-            d.setColor(d.color.r, d.color.g, d.color.b, a)
+            val mul = (brightnessPercent.coerceIn(0f, 200f) / 100f).coerceIn(0f, 1f)
+            d.setColor(baseTintR * mul, baseTintG * mul, baseTintB * mul, a)
         }
+        applyBrightnessIfNeeded()
 
         val yawDeg = if (customRotation) rotY else (90f - directionDeg)
         modelInstance?.let { inst ->
@@ -1176,6 +1278,18 @@ class ScriptEngine(
                 for (t in resolvePhysicsTargets(obj, brick.str("target"))) t.transparencyPercent = a
                 fiber.pc++
             }
+            "set_brightness" -> {
+                val br = evalNumber(obj, brick.str("brightness", "100"), 100f).coerceIn(0f, 200f)
+                for (t in resolvePhysicsTargets(obj, brick.str("target"))) t.brightnessPercent = br
+                fiber.pc++
+            }
+            "change_brightness" -> {
+                val d = evalNumber(obj, brick.str("delta", "10"), 10f)
+                for (t in resolvePhysicsTargets(obj, brick.str("target"))) {
+                    t.brightnessPercent = (t.brightnessPercent + d).coerceIn(0f, 200f)
+                }
+                fiber.pc++
+            }
             "say_text" -> {
                 val txt = evalText(obj, brick.str("text")).trim().takeIf { it.isNotEmpty() }
                 for (t in resolvePhysicsTargets(obj, brick.str("target"))) t.speechText = txt
@@ -1631,6 +1745,17 @@ class ScriptEngine(
                     t.scaleXPercent = sx
                     t.scaleYPercent = sy
                     t.scaleZPercent = sz
+                }
+                fiber.pc++
+            }
+            "change_scale_xyz" -> {
+                val dx = evalNumber(obj, brick.str("dx", "10"), 10f)
+                val dy = evalNumber(obj, brick.str("dy", "10"), 10f)
+                val dz = evalNumber(obj, brick.str("dz", "10"), 10f)
+                for (t in resolvePhysicsTargets(obj, brick.str("target"))) {
+                    t.scaleXPercent = (t.scaleXPercent + dx).coerceIn(1f, 5000f)
+                    t.scaleYPercent = (t.scaleYPercent + dy).coerceIn(1f, 5000f)
+                    t.scaleZPercent = (t.scaleZPercent + dz).coerceIn(1f, 5000f)
                 }
                 fiber.pc++
             }
@@ -2187,6 +2312,7 @@ class ScriptEngine(
             // Свойства объекта
             "имя_объекта", "object_name" -> FormulaEngine.Value.Str(obj.name)
             "прозрачность", "transparency" -> FormulaEngine.Value.Num(obj.transparencyPercent.toDouble())
+            "яркость", "brightness" -> FormulaEngine.Value.Num(obj.brightnessPercent.toDouble())
             "ширина", "width" -> FormulaEngine.Value.Num((obj.baseWidth * obj.scalePercent / 100f).toDouble())
             "высота", "height" -> FormulaEngine.Value.Num((obj.baseHeight * obj.scalePercent / 100f).toDouble())
             "номер_образа", "look_number" -> FormulaEngine.Value.Num((obj.lookIndex + 1).toDouble())
