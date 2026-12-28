@@ -567,9 +567,9 @@ object SceneAssetManager {
             rotX = obj.optDouble("rotX", 0.0).toFloat(),
             rotY = obj.optDouble("rotY", 0.0).toFloat(),
             rotZ = obj.optDouble("rotZ", 0.0).toFloat(),
-            scaleX = obj.optDouble("scaleX", 1.0).toFloat().coerceIn(0.05f, 20f),
-            scaleY = obj.optDouble("scaleY", 1.0).toFloat().coerceIn(0.05f, 20f),
-            scaleZ = obj.optDouble("scaleZ", 1.0).toFloat().coerceIn(0.05f, 20f),
+            scaleX = obj.optDouble("scaleX", 1.0).toFloat().coerceAtLeast(0.01f),
+            scaleY = obj.optDouble("scaleY", 1.0).toFloat().coerceAtLeast(0.01f),
+            scaleZ = obj.optDouble("scaleZ", 1.0).toFloat().coerceAtLeast(0.01f),
             rotation2d = obj.optDouble("rotation", 0.0).toFloat()
         )
     }
@@ -584,9 +584,9 @@ object SceneAssetManager {
         obj.put("rotX", t.rotX.toDouble())
         obj.put("rotY", t.rotY.toDouble())
         obj.put("rotZ", t.rotZ.toDouble())
-        obj.put("scaleX", t.scaleX.coerceIn(0.05f, 20f).toDouble())
-        obj.put("scaleY", t.scaleY.coerceIn(0.05f, 20f).toDouble())
-        obj.put("scaleZ", t.scaleZ.coerceIn(0.05f, 20f).toDouble())
+        obj.put("scaleX", t.scaleX.coerceAtLeast(0.01f).toDouble())
+        obj.put("scaleY", t.scaleY.coerceAtLeast(0.01f).toDouble())
+        obj.put("scaleZ", t.scaleZ.coerceAtLeast(0.01f).toDouble())
         obj.put("rotation", t.rotation2d.toDouble())
         return writeMeta(dir, obj)
     }
@@ -653,45 +653,13 @@ object SceneAssetManager {
                 "when_screen_released", "when_object_released",
                 "when_broadcast", "when_condition", "when_collides"
             )
+            val capStartTypes = setOf("repeat", "forever", "if_cond", "if_else")
+            val capEndTypes = setOf("end_loop", "end_if")
 
             // Копируем блоки в изменяемый список для удобной вставки сразу после when_started
             val list = ArrayList<JSONObject>(blocks.length() + 6)
             for (i in 0 until blocks.length()) {
                 blocks.optJSONObject(i)?.let { list.add(it) }
-            }
-
-            var startHatIdx = list.indexOfFirst {
-                it.optString("typeId") == "when_started" && !it.optBoolean("frozen", false)
-            }
-            if (startHatIdx < 0) {
-                list.add(JSONObject().apply {
-                    put("id", UUID.randomUUID().toString())
-                    put("typeId", "when_started")
-                    put("params", JSONObject())
-                    put("frozen", false)
-                })
-                startHatIdx = list.lastIndex
-            }
-
-            // Границы прямого участка (до следующей шапки или цикла/условия)
-            var sectionEnd = list.size
-            for (i in startHatIdx + 1 until list.size) {
-                val t = list[i].optString("typeId")
-                if (t in hatTypes) {
-                    sectionEnd = i
-                    break
-                }
-            }
-            var insertAt = startHatIdx + 1
-            for (i in startHatIdx + 1 until sectionEnd) {
-                val t = list[i].optString("typeId")
-                if (t == "repeat" || t == "forever" || t == "if_cond") {
-                    sectionEnd = i
-                    break
-                }
-                if (t in setOf("place_at", "set_x", "set_y", "set_pos_3d", "set_size", "set_scale_xyz", "set_object_size", "point_direction", "set_rotation_3d", "set_layer")) {
-                    insertAt = i + 1
-                }
             }
 
             fun targetsSelf(block: JSONObject): Boolean {
@@ -704,18 +672,247 @@ object SceneAssetManager {
                     (objName.isNotEmpty() && raw.equals(objName, ignoreCase = true))
             }
 
-            fun findLastBlock(typeId: String): JSONObject? {
-                for (i in sectionEnd - 1 downTo startHatIdx + 1) {
-                    val b = list[i]
-                    if (b.optBoolean("frozen", false)) continue
-                    if (b.optString("typeId") == typeId && targetsSelf(b)) return b
+            fun targetsExplicitName(block: JSONObject): Boolean {
+                if (objName.isEmpty()) return false
+                val raw = block.optJSONObject("params")?.optString("target", "").orEmpty().trim()
+                return raw.isNotEmpty() && raw.equals(objName, ignoreCase = true)
+            }
+
+            fun collectTopLevelStartBlocks(items: List<JSONObject>, matcher: (JSONObject) -> Boolean): List<JSONObject> {
+                val out = ArrayList<JSONObject>()
+                var inStart = false
+                var depth = 0
+                for (b in items) {
+                    val t = b.optString("typeId")
+                    if (t in hatTypes) {
+                        inStart = t == "when_started" && !b.optBoolean("frozen", false)
+                        depth = 0
+                        continue
+                    }
+                    if (!inStart || b.optBoolean("frozen", false)) continue
+                    if (t in capStartTypes) {
+                        depth++
+                        continue
+                    }
+                    if (t in capEndTypes) {
+                        if (depth > 0) depth--
+                        continue
+                    }
+                    if (depth == 0 && matcher(b)) {
+                        out.add(b)
+                    }
                 }
-                return null
+                return out
             }
 
             fun putIfEditable(obj: JSONObject, key: String, value: Float) {
                 if (isPlainNumberOrBlank(obj.optString(key, ""))) {
                     obj.put(key, formatBlockNum(value))
+                }
+            }
+
+            // Также обновляем явные блоки в отдельных глобальных скриптах сцены (без вставки новых блоков)
+            var updatedGlobalPos = false
+            var updatedGlobalX = false
+            var updatedGlobalY = false
+            var updatedGlobalRot = false
+            var updatedGlobalScale = false
+            var updatedGlobalLayer = false
+            if (objName.isNotEmpty()) {
+                val globalScriptAssets = load(sceneDir, TYPE_SCRIPTS)
+                for (sf in globalScriptAssets) {
+                    val sfDir = getAssetDir(sceneDir, TYPE_SCRIPTS, sf.id) ?: continue
+                    val sfFile = File(sfDir, "scripts.json")
+                    if (!sfFile.exists()) continue
+                    try {
+                        val sfRoot = JSONObject(sfFile.readText())
+                        val sfArr = sfRoot.optJSONArray("blocks") ?: continue
+                        val sfList = ArrayList<JSONObject>(sfArr.length())
+                        for (i in 0 until sfArr.length()) sfArr.optJSONObject(i)?.let { sfList.add(it) }
+                        val sfTop = collectTopLevelStartBlocks(sfList) { targetsExplicitName(it) }
+                        if (sfTop.isEmpty()) continue
+                        var sfMod = false
+                        if (is3d) {
+                            if (pos3dChanged) {
+                                val lastPos = sfTop.lastOrNull { it.optString("typeId") == "set_pos_3d" }
+                                if (lastPos != null) {
+                                    val p = lastPos.optJSONObject("params") ?: JSONObject().also { lastPos.put("params", it) }
+                                    if (xChanged) putIfEditable(p, "x", current.x)
+                                    if (yChanged) putIfEditable(p, "y", current.y)
+                                    if (zChanged) putIfEditable(p, "z", current.z)
+                                    updatedGlobalPos = true
+                                    sfMod = true
+                                }
+                            }
+                            if (rot3dChanged) {
+                                val lastRot = sfTop.lastOrNull { it.optString("typeId") == "set_rotation_3d" }
+                                if (lastRot != null) {
+                                    val p = lastRot.optJSONObject("params") ?: JSONObject().also { lastRot.put("params", it) }
+                                    putIfEditable(p, "rx", current.rotX)
+                                    putIfEditable(p, "ry", current.rotY)
+                                    putIfEditable(p, "rz", current.rotZ)
+                                    updatedGlobalRot = true
+                                    sfMod = true
+                                }
+                            }
+                            if (scaleChanged) {
+                                val sxPct = current.scaleX.coerceAtLeast(0.01f) * 100f
+                                val syPct = current.scaleY.coerceAtLeast(0.01f) * 100f
+                                val szPct = current.scaleZ.coerceAtLeast(0.01f) * 100f
+                                val uniform = abs(sxPct - syPct) < 0.5f && abs(syPct - szPct) < 0.5f
+                                val lastScale = sfTop.lastOrNull {
+                                    it.optString("typeId") in setOf("set_object_size", "set_scale_xyz") ||
+                                        (uniform && it.optString("typeId") == "set_size")
+                                }
+                                if (lastScale != null) {
+                                    val p = lastScale.optJSONObject("params") ?: JSONObject().also { lastScale.put("params", it) }
+                                    if (lastScale.optString("typeId") == "set_size") {
+                                        putIfEditable(p, "size", sxPct)
+                                        sfTop.filter { it.optString("typeId") in setOf("set_scale_xyz", "set_object_size") }.forEach { other ->
+                                            val op = other.optJSONObject("params") ?: return@forEach
+                                            putIfEditable(op, "sx", 100f); putIfEditable(op, "sy", 100f); putIfEditable(op, "sz", 100f)
+                                        }
+                                    } else {
+                                        putIfEditable(p, "sx", sxPct); putIfEditable(p, "sy", syPct); putIfEditable(p, "sz", szPct)
+                                        sfTop.filter { it.optString("typeId") == "set_size" }.forEach { other ->
+                                            val op = other.optJSONObject("params") ?: return@forEach
+                                            putIfEditable(op, "size", 100f)
+                                        }
+                                    }
+                                    updatedGlobalScale = true
+                                    sfMod = true
+                                }
+                            }
+                        } else {
+                            if (xChanged) {
+                                val lastX = sfTop.lastOrNull { it.optString("typeId") == "place_at" || it.optString("typeId") == "set_x" }
+                                if (lastX != null) {
+                                    val p = lastX.optJSONObject("params") ?: JSONObject().also { lastX.put("params", it) }
+                                    putIfEditable(p, "x", current.x)
+                                    updatedGlobalX = true
+                                    sfMod = true
+                                }
+                            }
+                            if (yChanged) {
+                                val lastY = sfTop.lastOrNull { it.optString("typeId") == "place_at" || it.optString("typeId") == "set_y" }
+                                if (lastY != null) {
+                                    val p = lastY.optJSONObject("params") ?: JSONObject().also { lastY.put("params", it) }
+                                    putIfEditable(p, "y", current.y)
+                                    updatedGlobalY = true
+                                    sfMod = true
+                                }
+                            }
+                            if (rot2dChanged) {
+                                var dirDeg = (90f - current.rotation2d) % 360f
+                                if (dirDeg > 180f) dirDeg -= 360f
+                                if (dirDeg <= -180f) dirDeg += 360f
+                                val lastDir = sfTop.lastOrNull { it.optString("typeId") == "point_direction" }
+                                if (lastDir != null) {
+                                    val p = lastDir.optJSONObject("params") ?: JSONObject().also { lastDir.put("params", it) }
+                                    putIfEditable(p, "deg", dirDeg)
+                                    updatedGlobalRot = true
+                                    sfMod = true
+                                }
+                            }
+                            if (scaleChanged) {
+                                val sxPct = current.scaleX.coerceAtLeast(0.01f) * 100f
+                                val syPct = current.scaleY.coerceAtLeast(0.01f) * 100f
+                                val uniform = abs(sxPct - syPct) < 0.5f
+                                val lastScale = sfTop.lastOrNull {
+                                    it.optString("typeId") in setOf("set_scale_xyz", "set_object_size") ||
+                                        (uniform && it.optString("typeId") == "set_size")
+                                }
+                                if (lastScale != null) {
+                                    val p = lastScale.optJSONObject("params") ?: JSONObject().also { lastScale.put("params", it) }
+                                    if (lastScale.optString("typeId") == "set_size") {
+                                        putIfEditable(p, "size", sxPct)
+                                        sfTop.filter { it.optString("typeId") in setOf("set_scale_xyz", "set_object_size") }.forEach { other ->
+                                            val op = other.optJSONObject("params") ?: return@forEach
+                                            putIfEditable(op, "sx", 100f); putIfEditable(op, "sy", 100f); putIfEditable(op, "sz", 100f)
+                                        }
+                                    } else {
+                                        putIfEditable(p, "sx", sxPct); putIfEditable(p, "sy", syPct); putIfEditable(p, "sz", 100f)
+                                        sfTop.filter { it.optString("typeId") == "set_size" }.forEach { other ->
+                                            val op = other.optJSONObject("params") ?: return@forEach
+                                            putIfEditable(op, "size", 100f)
+                                        }
+                                    }
+                                    updatedGlobalScale = true
+                                    sfMod = true
+                                }
+                            }
+                            if (layerChanged) {
+                                val lastLayer = sfTop.lastOrNull { it.optString("typeId") == "set_layer" }
+                                if (lastLayer != null) {
+                                    val p = lastLayer.optJSONObject("params") ?: JSONObject().also { lastLayer.put("params", it) }
+                                    if (isPlainNumberOrBlank(p.optString("layer", ""))) {
+                                        p.put("layer", current.layer.toString())
+                                    }
+                                    updatedGlobalLayer = true
+                                    sfMod = true
+                                }
+                            }
+                        }
+                        if (sfMod) {
+                            sfFile.writeText(sfRoot.toString(2))
+                        }
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Failed updating global script ${sf.name}", e)
+                    }
+                }
+            }
+
+            var startHatIdx = list.indexOfFirst {
+                it.optString("typeId") == "when_started" && !it.optBoolean("frozen", false)
+            }
+            val needAnyOwnInsert = if (is3d) {
+                (pos3dChanged && !updatedGlobalPos) || (rot3dChanged && !updatedGlobalRot) || (scaleChanged && !updatedGlobalScale)
+            } else {
+                (xChanged && !updatedGlobalX) || (yChanged && !updatedGlobalY) || (rot2dChanged && !updatedGlobalRot) || (scaleChanged && !updatedGlobalScale) || (layerChanged && !updatedGlobalLayer)
+            }
+            if (startHatIdx < 0 && needAnyOwnInsert) {
+                list.add(JSONObject().apply {
+                    put("id", UUID.randomUUID().toString())
+                    put("typeId", "when_started")
+                    put("params", JSONObject())
+                    put("frozen", false)
+                })
+                startHatIdx = list.lastIndex
+            }
+
+            // Точка вставки новых блоков (в конце прямого участка первого when_started до первой петли/ветвления)
+            var insertAt = (startHatIdx + 1).coerceAtMost(list.size)
+            if (startHatIdx >= 0) {
+                var sectionEnd = list.size
+                for (i in startHatIdx + 1 until list.size) {
+                    val t = list[i].optString("typeId")
+                    if (t in hatTypes || t in capStartTypes) {
+                        sectionEnd = i
+                        break
+                    }
+                }
+                for (i in startHatIdx + 1 until sectionEnd) {
+                    val t = list[i].optString("typeId")
+                    if (t in setOf("place_at", "set_x", "set_y", "set_pos_3d", "set_size", "set_scale_xyz", "set_object_size", "point_direction", "set_rotation_3d", "set_layer")) {
+                        insertAt = i + 1
+                    }
+                }
+            }
+
+            // Все верхнеуровневые блоки во ВСЕХ активных ветках when_started (включая блоки после циклов/условий и во 2-й+ ветке when_started)
+            val topStartBlocks = collectTopLevelStartBlocks(list) { targetsSelf(it) }
+
+            fun findLastBlock(typeId: String): JSONObject? =
+                topStartBlocks.lastOrNull { it.optString("typeId") == typeId }
+
+            fun findLastAny(vararg typeIds: String): JSONObject? =
+                topStartBlocks.lastOrNull { it.optString("typeId") in typeIds }
+
+            fun resetAllBlocks(typeId: String, vararg keysTo100: String) {
+                for (b in topStartBlocks) {
+                    if (b.optString("typeId") != typeId) continue
+                    val p = b.optJSONObject("params") ?: JSONObject().also { b.put("params", it) }
+                    for (k in keysTo100) putIfEditable(p, k, 100f)
                 }
             }
 
@@ -728,7 +925,6 @@ object SceneAssetManager {
                 }
                 list.add(insertAt, b)
                 insertAt++
-                sectionEnd++
             }
 
             var modified = false
@@ -741,14 +937,15 @@ object SceneAssetManager {
                         if (xChanged) putIfEditable(p, "x", current.x)
                         if (yChanged) putIfEditable(p, "y", current.y)
                         if (zChanged) putIfEditable(p, "z", current.z)
-                    } else {
+                        modified = true
+                    } else if (!updatedGlobalPos) {
                         insertNewBlock("set_pos_3d", JSONObject().apply {
                             put("x", formatBlockNum(current.x))
                             put("y", formatBlockNum(current.y))
                             put("z", formatBlockNum(current.z))
                         })
+                        modified = true
                     }
-                    modified = true
                 }
                 if (rot3dChanged) {
                     val existing = findLastBlock("set_rotation_3d")
@@ -757,19 +954,20 @@ object SceneAssetManager {
                         putIfEditable(p, "rx", current.rotX)
                         putIfEditable(p, "ry", current.rotY)
                         putIfEditable(p, "rz", current.rotZ)
-                    } else {
+                        modified = true
+                    } else if (!updatedGlobalRot) {
                         insertNewBlock("set_rotation_3d", JSONObject().apply {
                             put("rx", formatBlockNum(current.rotX))
                             put("ry", formatBlockNum(current.rotY))
                             put("rz", formatBlockNum(current.rotZ))
                         })
+                        modified = true
                     }
-                    modified = true
                 }
                 if (scaleChanged) {
-                    val sxPct = current.scaleX.coerceIn(0.05f, 20f) * 100f
-                    val syPct = current.scaleY.coerceIn(0.05f, 20f) * 100f
-                    val szPct = current.scaleZ.coerceIn(0.05f, 20f) * 100f
+                    val sxPct = current.scaleX.coerceAtLeast(0.01f) * 100f
+                    val syPct = current.scaleY.coerceAtLeast(0.01f) * 100f
+                    val szPct = current.scaleZ.coerceAtLeast(0.01f) * 100f
                     val uniform = abs(sxPct - syPct) < 0.5f && abs(syPct - szPct) < 0.5f
                     val exObjSize = findLastBlock("set_object_size")
                     val exScaleXyz = findLastBlock("set_scale_xyz")
@@ -780,64 +978,80 @@ object SceneAssetManager {
                             putIfEditable(p, "sx", sxPct)
                             putIfEditable(p, "sy", syPct)
                             putIfEditable(p, "sz", szPct)
+                            resetAllBlocks("set_size", "size")
+                            modified = true
                         }
                         exScaleXyz != null -> {
                             val p = exScaleXyz.optJSONObject("params") ?: JSONObject().also { exScaleXyz.put("params", it) }
                             putIfEditable(p, "sx", sxPct)
                             putIfEditable(p, "sy", syPct)
                             putIfEditable(p, "sz", szPct)
+                            resetAllBlocks("set_size", "size")
+                            modified = true
                         }
                         exSize != null && uniform -> {
                             val p = exSize.optJSONObject("params") ?: JSONObject().also { exSize.put("params", it) }
                             putIfEditable(p, "size", sxPct)
+                            resetAllBlocks("set_scale_xyz", "sx", "sy", "sz")
+                            resetAllBlocks("set_object_size", "sx", "sy", "sz")
+                            modified = true
                         }
-                        else -> {
+                        !updatedGlobalScale -> {
+                            resetAllBlocks("set_size", "size")
                             insertNewBlock("set_scale_xyz", JSONObject().apply {
                                 put("sx", formatBlockNum(sxPct))
                                 put("sy", formatBlockNum(syPct))
                                 put("sz", formatBlockNum(szPct))
                             })
+                            modified = true
                         }
                     }
-                    modified = true
                 }
             } else {
                 if (xyChanged) {
-                    val exPlace = findLastBlock("place_at")
-                    val exX = findLastBlock("set_x")
-                    val exY = findLastBlock("set_y")
+                    val lastXBlock = findLastAny("place_at", "set_x")
+                    val lastYBlock = findLastAny("place_at", "set_y")
                     when {
-                        exPlace != null -> {
-                            val p = exPlace.optJSONObject("params") ?: JSONObject().also { exPlace.put("params", it) }
-                            putIfEditable(p, "x", current.x)
-                            putIfEditable(p, "y", current.y)
-                        }
-                        exX != null || exY != null -> {
+                        lastXBlock != null || lastYBlock != null -> {
                             if (xChanged) {
-                                if (exX != null) {
-                                    val p = exX.optJSONObject("params") ?: JSONObject().also { exX.put("params", it) }
+                                if (lastXBlock != null) {
+                                    val p = lastXBlock.optJSONObject("params") ?: JSONObject().also { lastXBlock.put("params", it) }
                                     putIfEditable(p, "x", current.x)
-                                } else {
+                                    modified = true
+                                } else if (!updatedGlobalX) {
                                     insertNewBlock("set_x", JSONObject().apply { put("x", formatBlockNum(current.x)) })
+                                    modified = true
                                 }
                             }
                             if (yChanged) {
-                                if (exY != null) {
-                                    val p = exY.optJSONObject("params") ?: JSONObject().also { exY.put("params", it) }
+                                if (lastYBlock != null) {
+                                    val p = lastYBlock.optJSONObject("params") ?: JSONObject().also { lastYBlock.put("params", it) }
                                     putIfEditable(p, "y", current.y)
-                                } else {
+                                    modified = true
+                                } else if (!updatedGlobalY) {
                                     insertNewBlock("set_y", JSONObject().apply { put("y", formatBlockNum(current.y)) })
+                                    modified = true
                                 }
                             }
                         }
-                        else -> {
+                        !updatedGlobalX && !updatedGlobalY -> {
                             insertNewBlock("place_at", JSONObject().apply {
                                 put("x", formatBlockNum(current.x))
                                 put("y", formatBlockNum(current.y))
                             })
+                            modified = true
+                        }
+                        else -> {
+                            if (xChanged && !updatedGlobalX) {
+                                insertNewBlock("set_x", JSONObject().apply { put("x", formatBlockNum(current.x)) })
+                                modified = true
+                            }
+                            if (yChanged && !updatedGlobalY) {
+                                insertNewBlock("set_y", JSONObject().apply { put("y", formatBlockNum(current.y)) })
+                                modified = true
+                            }
                         }
                     }
-                    modified = true
                 }
                 if (rot2dChanged) {
                     var dirDeg = (90f - current.rotation2d) % 360f
@@ -847,16 +1061,17 @@ object SceneAssetManager {
                     if (exDir != null) {
                         val p = exDir.optJSONObject("params") ?: JSONObject().also { exDir.put("params", it) }
                         putIfEditable(p, "deg", dirDeg)
-                    } else {
+                        modified = true
+                    } else if (!updatedGlobalRot) {
                         insertNewBlock("point_direction", JSONObject().apply {
                             put("deg", formatBlockNum(dirDeg))
                         })
+                        modified = true
                     }
-                    modified = true
                 }
                 if (scaleChanged) {
-                    val sxPct = current.scaleX.coerceIn(0.05f, 20f) * 100f
-                    val syPct = current.scaleY.coerceIn(0.05f, 20f) * 100f
+                    val sxPct = current.scaleX.coerceAtLeast(0.01f) * 100f
+                    val syPct = current.scaleY.coerceAtLeast(0.01f) * 100f
                     val uniform = abs(sxPct - syPct) < 0.5f
                     val exSize = findLastBlock("set_size")
                     val exScaleXyz = findLastBlock("set_scale_xyz")
@@ -865,33 +1080,45 @@ object SceneAssetManager {
                         exSize != null && uniform -> {
                             val p = exSize.optJSONObject("params") ?: JSONObject().also { exSize.put("params", it) }
                             putIfEditable(p, "size", sxPct)
+                            resetAllBlocks("set_scale_xyz", "sx", "sy", "sz")
+                            resetAllBlocks("set_object_size", "sx", "sy", "sz")
+                            modified = true
                         }
                         exScaleXyz != null -> {
                             val p = exScaleXyz.optJSONObject("params") ?: JSONObject().also { exScaleXyz.put("params", it) }
                             putIfEditable(p, "sx", sxPct)
                             putIfEditable(p, "sy", syPct)
                             putIfEditable(p, "sz", 100f)
+                            resetAllBlocks("set_size", "size")
+                            modified = true
                         }
                         exObjSize != null -> {
                             val p = exObjSize.optJSONObject("params") ?: JSONObject().also { exObjSize.put("params", it) }
                             putIfEditable(p, "sx", sxPct)
                             putIfEditable(p, "sy", syPct)
                             putIfEditable(p, "sz", 100f)
+                            resetAllBlocks("set_size", "size")
+                            modified = true
                         }
+                        updatedGlobalScale -> Unit
                         uniform -> {
+                            resetAllBlocks("set_scale_xyz", "sx", "sy", "sz")
+                            resetAllBlocks("set_object_size", "sx", "sy", "sz")
                             insertNewBlock("set_size", JSONObject().apply {
                                 put("size", formatBlockNum(sxPct))
                             })
+                            modified = true
                         }
                         else -> {
+                            resetAllBlocks("set_size", "size")
                             insertNewBlock("set_scale_xyz", JSONObject().apply {
                                 put("sx", formatBlockNum(sxPct))
                                 put("sy", formatBlockNum(syPct))
                                 put("sz", "100")
                             })
+                            modified = true
                         }
                     }
-                    modified = true
                 }
                 if (layerChanged) {
                     val exLayer = findLastBlock("set_layer")
@@ -900,12 +1127,13 @@ object SceneAssetManager {
                         if (isPlainNumberOrBlank(p.optString("layer", ""))) {
                             p.put("layer", current.layer.toString())
                         }
-                    } else {
+                        modified = true
+                    } else if (!updatedGlobalLayer) {
                         insertNewBlock("set_layer", JSONObject().apply {
                             put("layer", current.layer.toString())
                         })
+                        modified = true
                     }
-                    modified = true
                 }
             }
 

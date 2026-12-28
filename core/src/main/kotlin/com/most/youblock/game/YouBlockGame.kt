@@ -2296,9 +2296,9 @@ class YouBlockGame(
             rotX = st.rotX,
             rotY = if (st.customRotation) st.rotY else 0f,
             rotZ = st.rotZ,
-            scaleX = ((st.scaleXPercent / 100f) * uniform).coerceIn(0.05f, 20f),
-            scaleY = ((st.scaleYPercent / 100f) * uniform).coerceIn(0.05f, 20f),
-            scaleZ = ((st.scaleZPercent / 100f) * uniform).coerceIn(0.05f, 20f),
+            scaleX = ((st.scaleXPercent / 100f) * uniform).coerceAtLeast(0.01f),
+            scaleY = ((st.scaleYPercent / 100f) * uniform).coerceAtLeast(0.01f),
+            scaleZ = ((st.scaleZPercent / 100f) * uniform).coerceAtLeast(0.01f),
             rotation2d = 90f - st.directionDeg,
             layer = st.layer
         )
@@ -2312,9 +2312,9 @@ class YouBlockGame(
         st.rotY = t.rotY
         st.rotZ = t.rotZ
         st.scalePercent = 100f
-        st.scaleXPercent = t.scaleX.coerceIn(0.05f, 20f) * 100f
-        st.scaleYPercent = t.scaleY.coerceIn(0.05f, 20f) * 100f
-        st.scaleZPercent = t.scaleZ.coerceIn(0.05f, 20f) * 100f
+        st.scaleXPercent = t.scaleX.coerceAtLeast(0.01f) * 100f
+        st.scaleYPercent = t.scaleY.coerceAtLeast(0.01f) * 100f
+        st.scaleZPercent = t.scaleZ.coerceAtLeast(0.01f) * 100f
         st.layer = t.layer
         if (editorIs3d) {
             st.customRotation = true
@@ -2668,15 +2668,23 @@ class YouBlockGame(
                     st.directionDeg -= dxDp * 0.55f
                 }
                 EditorToolMode.SCALE -> {
-                    val mult = (1f - dyDp * 0.006f + dxDp * 0.006f).coerceIn(0.85f, 1.15f)
+                    val deltaDp = when (editorAxis) {
+                        EditorAxisMode.X -> dxDp
+                        EditorAxisMode.Y, EditorAxisMode.Z -> -dyDp
+                        EditorAxisMode.ALL -> if (abs(dxDp) >= abs(dyDp)) dxDp else -dyDp
+                    }
+                    val mult = (1f + deltaDp * 0.006f).coerceIn(0.85f, 1.15f)
+                    val uniform = (st.scalePercent / 100f).coerceAtLeast(0.01f)
+                    val minPct = 5f / uniform
+                    val maxPct = 2000f / uniform
                     when (editorAxis) {
-                        EditorAxisMode.X -> st.scaleXPercent = (st.scaleXPercent * mult).coerceIn(5f, 1500f)
-                        EditorAxisMode.Y -> st.scaleYPercent = (st.scaleYPercent * mult).coerceIn(5f, 1500f)
-                        EditorAxisMode.Z -> st.scaleZPercent = (st.scaleZPercent * mult).coerceIn(5f, 1500f)
+                        EditorAxisMode.X -> st.scaleXPercent = (st.scaleXPercent * mult).coerceIn(minPct, maxPct)
+                        EditorAxisMode.Y -> st.scaleYPercent = (st.scaleYPercent * mult).coerceIn(minPct, maxPct)
+                        EditorAxisMode.Z -> st.scaleZPercent = (st.scaleZPercent * mult).coerceIn(minPct, maxPct)
                         EditorAxisMode.ALL -> {
-                            st.scaleXPercent = (st.scaleXPercent * mult).coerceIn(5f, 1500f)
-                            st.scaleYPercent = (st.scaleYPercent * mult).coerceIn(5f, 1500f)
-                            st.scaleZPercent = (st.scaleZPercent * mult).coerceIn(5f, 1500f)
+                            st.scaleXPercent = (st.scaleXPercent * mult).coerceIn(minPct, maxPct)
+                            st.scaleYPercent = (st.scaleYPercent * mult).coerceIn(minPct, maxPct)
+                            st.scaleZPercent = (st.scaleZPercent * mult).coerceIn(minPct, maxPct)
                         }
                     }
                 }

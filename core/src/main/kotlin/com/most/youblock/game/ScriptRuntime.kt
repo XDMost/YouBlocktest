@@ -2515,18 +2515,21 @@ class ScriptEngine(
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return raw
         resolveFormulaValue(obj, trimmed)?.let { return it.asText() }
+        val low = trimmed.lowercase()
+        if (low == "pi" || low == "пи") return FormulaEngine.Value.Num(Math.PI).asText()
         val hasQuotes = trimmed.contains('"') || trimmed.contains('\'')
         val hasFormulaOps = trimmed.any { it in "+-*/%^()=<>" } ||
             trimmed.contains("&&") || trimmed.contains("||") || trimmed.contains("!=") ||
             trimmed.contains("≤") || trimmed.contains("≥") || trimmed.contains("≠")
         val hasVarMarker = FormulaEngine.hasMarkedVar(trimmed)
+        val hasFnCall = hasFormulaOps && FormulaEngine.containsFunctionCall(trimmed)
         if (hasQuotes || hasFormulaOps) {
             var resolvedVar = false
             val res = FormulaEngine.eval(trimmed) { key ->
                 resolveFormulaValue(obj, key)?.also { resolvedVar = true }
             }
             val pureMath = hasFormulaOps && trimmed.all { it.isDigit() || it.isWhitespace() || it in "+-*/%^().,×÷−" }
-            if (res != null && (hasQuotes || resolvedVar || pureMath || hasVarMarker)) {
+            if (res != null && (hasQuotes || resolvedVar || pureMath || hasVarMarker || hasFnCall)) {
                 return res.asText()
             }
             if (hasVarMarker) {
@@ -2538,7 +2541,7 @@ class ScriptEngine(
 
     private fun formatNumber(value: Float): String {
         val asInt = value.toInt()
-        return if (abs(value - asInt) < 0.0001f) asInt.toString() else String.format("%.2f", value)
+        return if (abs(value - asInt) < 0.0001f) asInt.toString() else String.format(java.util.Locale.US, "%.2f", value)
     }
 
     private fun normalizeAngle(deg: Float): Float {

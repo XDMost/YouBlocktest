@@ -34,6 +34,7 @@ import java.util.concurrent.Executors
 class GameActivity : AndroidApplication() {
 
     private var forcedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+    private var isVerticalProject = true
     private var loadingOverlay: View? = null
     private var overlaysController: GameOverlaysController? = null
     private var editorOverlay: SceneEditorOverlayView? = null
@@ -53,21 +54,16 @@ class GameActivity : AndroidApplication() {
         sceneDirFile = scenePath?.let { File(it) }
         val sceneHandle = sceneDirFile?.let { FileHandle(it) }
 
-        val isVertical = sceneHandle?.let { SceneLoader.readIsVertical(it) } ?: false
+        isVerticalProject = sceneHandle?.let { SceneLoader.readIsVertical(it) } ?: false
         if (editorMode) {
             val isEn = AppSettings.getLanguage(this) == AppSettings.LANG_EN
             SceneEditorBridge.resetSession(
                 sceneName = sceneDirFile?.name ?: "",
-                isVertical = isVertical,
+                isVertical = isVerticalProject,
                 isEn = isEn
             )
         }
-        forcedOrientation = if (editorMode || isVertical) {
-            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-        } else {
-            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-        }
-        applyForcedOrientation()
+        updateOrientation(isSimulating = false)
 
         val config = AndroidApplicationConfiguration().apply {
             r = 8
@@ -121,6 +117,13 @@ class GameActivity : AndroidApplication() {
                     persistEditorChanges(showToast = false) {
                         runOnUiThread {
                             if (!isFinishing && !isDestroyed) finish()
+                        }
+                    }
+                },
+                onSimulationChanged = { simulating ->
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) {
+                            updateOrientation(simulating)
                         }
                     }
                 }
@@ -372,7 +375,7 @@ class GameActivity : AndroidApplication() {
 
     override fun onResume() {
         super.onResume()
-        applyForcedOrientation()
+        updateOrientation(if (editorMode) SceneEditorBridge.simulating else false)
         if (!editorMode) overlaysController?.start()
     }
 
@@ -395,6 +398,15 @@ class GameActivity : AndroidApplication() {
         overlaysController = null
         saveExecutor.shutdown()
         super.onDestroy()
+    }
+
+    private fun updateOrientation(isSimulating: Boolean) {
+        forcedOrientation = if (isVerticalProject || (editorMode && !isSimulating)) {
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        }
+        applyForcedOrientation()
     }
 
     private fun applyForcedOrientation() {

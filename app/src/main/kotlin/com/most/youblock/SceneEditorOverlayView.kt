@@ -1,16 +1,21 @@
 package com.most.youblock
 
+import android.app.AlertDialog
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
+import android.text.InputType
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
@@ -32,7 +37,8 @@ import kotlin.math.roundToInt
 class SceneEditorOverlayView(
     context: Context,
     private val onSave: () -> Unit,
-    private val onBack: () -> Unit
+    private val onBack: () -> Unit,
+    private val onSimulationChanged: (Boolean) -> Unit = {}
 ) : FrameLayout(context) {
 
     private val handler = Handler(Looper.getMainLooper())
@@ -74,6 +80,7 @@ class SceneEditorOverlayView(
 
     private var suppressSliderCallback = false
     private var lastRenderedSignature = ""
+    private var lastNotifiedSimulating = false
 
     private val refreshRunnable = object : Runnable {
         override fun run() {
@@ -377,6 +384,10 @@ class SceneEditorOverlayView(
         val axis = SceneEditorBridge.axis
         val orbit = SceneEditorBridge.orbitMode
         val simulating = SceneEditorBridge.simulating
+        if (simulating != lastNotifiedSimulating) {
+            lastNotifiedSimulating = simulating
+            onSimulationChanged(simulating)
+        }
         val showHitboxes = GameMenuBridge.showHitboxes
         val items = SceneEditorBridge.objectItems
         val tColor = activeToolColor(tool)
@@ -706,6 +717,7 @@ class SceneEditorOverlayView(
         val max: Float,
         val accent: Int,
         val decimals: Boolean,
+        val suffix: String = "",
         val onChange: (Float) -> Unit
     )
 
@@ -807,12 +819,13 @@ class SceneEditorOverlayView(
                     )
                 }
                 EditorToolMode.SCALE -> buildList {
-                    val avg = if (is3d) {
+                    val avgPct = (if (is3d) {
                         (t.scaleX + t.scaleY + t.scaleZ) / 3f
                     } else {
                         (t.scaleX + t.scaleY) / 2f
-                    }
-                    add(SliderSpec("os_all", if (isEn) "All" else "Все", avg, 0.1f, 10f, scaleColor, true) { newVal ->
+                    }) * 100f
+                    add(SliderSpec("os_all", if (isEn) "All" else "Все", avgPct, 5f, 1000f, scaleColor, false, "%") { newPct ->
+                        val newVal = newPct / 100f
                         val cur = SceneEditorBridge.transformSnapshots[selId] ?: EditorTransformSnapshot()
                         val curAvg = if (is3d) {
                             (cur.scaleX + cur.scaleY + cur.scaleZ) / 3f
@@ -822,31 +835,31 @@ class SceneEditorOverlayView(
                         val next = if (curAvg > 0.001f) {
                             val ratio = newVal / curAvg
                             cur.copy(
-                                scaleX = (cur.scaleX * ratio).coerceIn(0.05f, 20f),
-                                scaleY = (cur.scaleY * ratio).coerceIn(0.05f, 20f),
-                                scaleZ = if (is3d) (cur.scaleZ * ratio).coerceIn(0.05f, 20f) else cur.scaleZ
+                                scaleX = (cur.scaleX * ratio).coerceAtLeast(0.01f),
+                                scaleY = (cur.scaleY * ratio).coerceAtLeast(0.01f),
+                                scaleZ = if (is3d) (cur.scaleZ * ratio).coerceAtLeast(0.01f) else cur.scaleZ
                             )
                         } else {
                             cur.copy(
-                                scaleX = newVal.coerceIn(0.05f, 20f),
-                                scaleY = newVal.coerceIn(0.05f, 20f),
-                                scaleZ = if (is3d) newVal.coerceIn(0.05f, 20f) else cur.scaleZ
+                                scaleX = newVal.coerceAtLeast(0.01f),
+                                scaleY = newVal.coerceAtLeast(0.01f),
+                                scaleZ = if (is3d) newVal.coerceAtLeast(0.01f) else cur.scaleZ
                             )
                         }
                         SceneEditorBridge.enqueue(SceneEditorBridge.Command.UpdateObject(selId, next))
                     })
-                    add(SliderSpec("osx", "SX", t.scaleX, 0.1f, 10f, axisXColor, true) {
+                    add(SliderSpec("osx", "SX", t.scaleX * 100f, 5f, 1000f, axisXColor, false, "%") {
                         val cur = SceneEditorBridge.transformSnapshots[selId] ?: EditorTransformSnapshot()
-                        SceneEditorBridge.enqueue(SceneEditorBridge.Command.UpdateObject(selId, cur.copy(scaleX = it)))
+                        SceneEditorBridge.enqueue(SceneEditorBridge.Command.UpdateObject(selId, cur.copy(scaleX = (it / 100f).coerceAtLeast(0.01f))))
                     })
-                    add(SliderSpec("osy", "SY", t.scaleY, 0.1f, 10f, axisYColor, true) {
+                    add(SliderSpec("osy", "SY", t.scaleY * 100f, 5f, 1000f, axisYColor, false, "%") {
                         val cur = SceneEditorBridge.transformSnapshots[selId] ?: EditorTransformSnapshot()
-                        SceneEditorBridge.enqueue(SceneEditorBridge.Command.UpdateObject(selId, cur.copy(scaleY = it)))
+                        SceneEditorBridge.enqueue(SceneEditorBridge.Command.UpdateObject(selId, cur.copy(scaleY = (it / 100f).coerceAtLeast(0.01f))))
                     })
                     if (is3d) {
-                        add(SliderSpec("osz", "SZ", t.scaleZ, 0.1f, 10f, axisZColor, true) {
+                        add(SliderSpec("osz", "SZ", t.scaleZ * 100f, 5f, 1000f, axisZColor, false, "%") {
                             val cur = SceneEditorBridge.transformSnapshots[selId] ?: EditorTransformSnapshot()
-                            SceneEditorBridge.enqueue(SceneEditorBridge.Command.UpdateObject(selId, cur.copy(scaleZ = it)))
+                            SceneEditorBridge.enqueue(SceneEditorBridge.Command.UpdateObject(selId, cur.copy(scaleZ = (it / 100f).coerceAtLeast(0.01f))))
                         })
                     }
                 }
@@ -909,12 +922,33 @@ class SceneEditorOverlayView(
             row.addView(label, LinearLayout.LayoutParams(d(46), ViewGroup.LayoutParams.WRAP_CONTENT))
 
             val valText = TextView(context).apply {
-                text = formatVal(spec.value, spec.decimals)
+                text = formatVal(spec.value, spec.decimals, spec.suffix)
                 setTextColor(textPrimary)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-                gravity = Gravity.END
+                gravity = Gravity.CENTER
+                minHeight = d(36)
+                setPadding(d(6), d(4), d(6), d(4))
+                background = roundBg(cardBg, borderColor, 8f)
+                isClickable = true
+                isFocusable = true
                 tag = "val"
+                setOnClickListener {
+                    val curVal = (tag as? Float) ?: spec.value
+                    showNumericInputDialog(spec.label + spec.suffix.let { if (it.isNotEmpty()) " ($it)" else "" }, curVal, spec.decimals) { entered ->
+                        val safe = when (spec.key) {
+                            "fov" -> entered.coerceIn(1f, 179f)
+                            "zoom" -> entered.coerceAtLeast(0.01f)
+                            else -> entered
+                        }
+                        if (safe.isFinite()) {
+                            spec.onChange(safe)
+                            text = formatVal(safe, spec.decimals, spec.suffix)
+                            tag = safe
+                        }
+                    }
+                }
             }
+            valText.tag = spec.value
 
             val seek = SeekBar(context).apply {
                 max = 1000
@@ -926,18 +960,79 @@ class SceneEditorOverlayView(
                     override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
                         if (!fromUser || suppressSliderCallback) return
                         val v = spec.min + (spec.max - spec.min) * (progress / 1000f)
-                        valText.text = formatVal(v, spec.decimals)
+                        valText.text = formatVal(v, spec.decimals, spec.suffix)
+                        valText.tag = v
                         spec.onChange(v)
                     }
                     override fun onStartTrackingTouch(sb: SeekBar?) {}
                     override fun onStopTrackingTouch(sb: SeekBar?) {}
                 })
             }
-            row.addView(seek, LinearLayout.LayoutParams(0, d(30), 1f))
-            row.addView(valText, LinearLayout.LayoutParams(d(48), ViewGroup.LayoutParams.WRAP_CONTENT))
+            row.addView(seek, LinearLayout.LayoutParams(0, d(36), 1f))
+            val lpVal = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                marginStart = d(6)
+            }
+            valText.minWidth = d(58)
+            row.addView(valText, lpVal)
 
             sliderContainer.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
+    }
+
+    private fun showNumericInputDialog(
+        title: String,
+        currentValue: Float,
+        decimals: Boolean,
+        onConfirm: (Float) -> Unit
+    ) {
+        val input = EditText(context).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or
+                InputType.TYPE_NUMBER_FLAG_DECIMAL or
+                InputType.TYPE_NUMBER_FLAG_SIGNED
+            imeOptions = EditorInfo.IME_ACTION_DONE
+            setText(
+                if (decimals || kotlin.math.abs(currentValue - currentValue.roundToInt()) > 0.001f) {
+                    String.format(Locale.US, "%.2f", currentValue).trimEnd('0').trimEnd('.')
+                } else {
+                    currentValue.roundToInt().toString()
+                }
+            )
+            setTextColor(textPrimary)
+            setHintTextColor(textSecondary)
+            setBackgroundColor(cardBg)
+            setPadding(d(14), d(12), d(14), d(12))
+            setSelection(0, text.length)
+        }
+        val wrap = FrameLayout(context).apply {
+            setPadding(d(18), d(12), d(18), d(4))
+            addView(input, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        val dialog = AlertDialog.Builder(context)
+            .setTitle(title)
+            .setView(wrap)
+            .setPositiveButton(if (isEn) "OK" else "ОК") { _, _ ->
+                val parsed = input.text.toString().trim().replace(',', '.').toFloatOrNull()
+                if (parsed != null && parsed.isFinite()) {
+                    onConfirm(parsed)
+                }
+            }
+            .setNegativeButton(if (isEn) "Cancel" else "Отмена", null)
+            .create()
+        input.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_DONE) {
+                val parsed = input.text.toString().trim().replace(',', '.').toFloatOrNull()
+                if (parsed != null && parsed.isFinite()) {
+                    onConfirm(parsed)
+                }
+                dialog.dismiss()
+                true
+            } else {
+                false
+            }
+        }
+        dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+        dialog.show()
+        input.requestFocus()
     }
 
     private fun updateSliderValues(selId: String, tool: EditorToolMode, is3d: Boolean) {
@@ -954,11 +1049,12 @@ class SceneEditorOverlayView(
             val spec = specs[i]
             val row = sliderContainer.getChildAt(i) as? LinearLayout ?: continue
             val seek = row.findViewWithTag<SeekBar>("seek")
-            val valText = row.findViewWithTag<TextView>("val")
+            val valText = row.getChildAt(2) as? TextView
             if (seek != null && !seek.isPressed) {
                 seek.progress = valueToProgress(spec.value, spec.min, spec.max)
             }
-            valText?.text = formatVal(spec.value, spec.decimals)
+            valText?.text = formatVal(spec.value, spec.decimals, spec.suffix)
+            valText?.tag = spec.value
         }
         suppressSliderCallback = false
     }
@@ -968,6 +1064,6 @@ class SceneEditorOverlayView(
         return (t * 1000f).roundToInt()
     }
 
-    private fun formatVal(value: Float, decimals: Boolean): String =
-        if (decimals) String.format(Locale.US, "%.2f", value) else value.roundToInt().toString()
+    private fun formatVal(value: Float, decimals: Boolean, suffix: String = ""): String =
+        (if (decimals) String.format(Locale.US, "%.2f", value) else value.roundToInt().toString()) + suffix
 }

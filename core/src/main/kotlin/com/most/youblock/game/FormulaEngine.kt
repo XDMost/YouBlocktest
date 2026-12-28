@@ -45,7 +45,7 @@ object FormulaEngine {
             is Bool -> if (v) "true" else "false"
             is Num -> {
                 val i = v.toLong()
-                if (abs(v - i.toDouble()) < 1e-7) i.toString() else String.format("%.2f", v)
+                if (abs(v - i.toDouble()) < 1e-7) i.toString() else String.format(java.util.Locale.US, "%.2f", v)
             }
         }
     }
@@ -79,6 +79,34 @@ object FormulaEngine {
     fun hasMarkedVar(s: String): Boolean =
         s.contains('*') && markedVarRegex.findAll(s).any { it.groupValues[1].isNotBlank() }
 
+    private val knownFunctions = setOf(
+        "join", "concat", "соединить",
+        "abs", "модуль",
+        "round", "округлить",
+        "floor", "вниз",
+        "ceil", "вверх",
+        "sqrt", "корень",
+        "sin", "синус",
+        "cos", "косинус",
+        "tan", "тангенс",
+        "min", "минимум",
+        "max", "максимум",
+        "pow", "степень",
+        "random", "rand", "случайное",
+        "length", "len", "длина"
+    )
+
+    fun containsFunctionCall(expr: String): Boolean {
+        val tokens = try { tokenize(expr) } catch (_: Exception) { return false }
+        for (i in 0 until tokens.size - 1) {
+            val t = tokens[i]
+            if (t is Token.Ident && tokens[i + 1] == Token.LParen && t.name.lowercase() in knownFunctions) {
+                return true
+            }
+        }
+        return false
+    }
+
     fun replaceMarkedVars(s: String, resolver: (String) -> Value?): String {
         if (!s.contains('*')) return s
         return markedVarRegex.replace(s) { m ->
@@ -103,12 +131,13 @@ object FormulaEngine {
         val out = ArrayList<Token>()
         var i = 0
         val n = input.length
+        var parenDepth = 0
         while (i < n) {
             val c = input[i]
             when {
                 c.isWhitespace() -> i++
-                c == '(' -> { out.add(Token.LParen); i++ }
-                c == ')' -> { out.add(Token.RParen); i++ }
+                c == '(' -> { out.add(Token.LParen); parenDepth++; i++ }
+                c == ')' -> { out.add(Token.RParen); if (parenDepth > 0) parenDepth--; i++ }
                 c == ',' || c == ';' -> { out.add(Token.Comma); i++ }
                 c == '"' || c == '\'' -> {
                     val quote = c
@@ -128,7 +157,7 @@ object FormulaEngine {
                         val ch = input[i]
                         if (ch.isDigit()) {
                             i++
-                        } else if ((ch == '.' || ch == ',') && !seenDot && i + 1 < n && input[i + 1].isDigit()) {
+                        } else if ((ch == '.' || (ch == ',' && parenDepth == 0)) && !seenDot && i + 1 < n && input[i + 1].isDigit()) {
                             seenDot = true
                             i++
                         } else {
@@ -344,16 +373,29 @@ object FormulaEngine {
                 is Token.Ident -> {
                     if (peek() == Token.LParen) {
                         next()
+                        val fnName = t.name.lowercase()
+                        val isRandomFn = fnName == "random" || fnName == "rand" || fnName == "случайное"
                         val args = ArrayList<Value>()
                         if (peek() != Token.RParen) {
                             args.add(parseOr())
-                            while (peek() == Token.Comma) {
-                                next()
-                                args.add(parseOr())
+                            while (true) {
+                                val nextTok = peek()
+                                when {
+                                    nextTok == Token.Comma -> {
+                                        next()
+                                        args.add(parseOr())
+                                    }
+                                    isRandomFn && nextTok is Token.Ident &&
+                                        (nextTok.name.equals("до", true) || nextTok.name.equals("to", true)) -> {
+                                        next()
+                                        args.add(parseOr())
+                                    }
+                                    else -> break
+                                }
                             }
                         }
                         if (peek() == Token.RParen) next()
-                        callFunction(t.name.lowercase(), args)
+                        callFunction(fnName, args)
                     } else {
                         when (val low = t.name.lowercase()) {
                             "true", "истина" -> Value.Bool(true)
@@ -383,15 +425,27 @@ object FormulaEngine {
                     "sin", "синус" -> sin(Math.toRadians(a))
                     "cos", "косинус" -> cos(Math.toRadians(a))
                     "tan", "тангенс" -> tan(Math.toRadians(a))
-                    "min", "минимум" -> min(a, b)
-                    "max", "максимум" -> max(a, b)
-                    "pow", "степень" -> a.pow(b)
+                    "min", "минимум" -> args.mapNotNull { it.asDouble() }.minOrNull() ?: 0.0
+                    "max", "максимум" -> args.mapNotNull { it.asDouble() }.maxOrNull() ?: 0.0
+                    "pow", "степень" -> a.pow(b).let { if (it.isFinite()) it else 0.0 }
                     "random", "rand", "случайное" -> {
-                        val lo = min(a, b)
-                        val hi = max(a, b)
-                        if (abs(hi - lo) < 1e-9) lo else lo + Random.nextDouble() * (hi - lo)
+                        if (args.isEmpty()) {
+                            Random.nextDouble()
+                        } else {
+                            val lo = min(a, b)
+                            val hi = max(a, b)
+                            val isIntRange = args.size >= 2 &&
+                                abs(lo - round(lo)) < 1e-9 &&
+                                abs(hi - round(hi)) < 1e-9 &&
+                                lo >= Long.MIN_VALUE.toDouble() && hi < Long.MAX_VALUE.toDouble()
+                            when {
+                                abs(hi - lo) < 1e-9 -> lo
+                                isIntRange -> Random.nextLong(round(lo).toLong(), round(hi).toLong() + 1L).toDouble()
+                                else -> lo + Random.nextDouble() * (hi - lo)
+                            }
+                        }
                     }
-                    "length", "len" -> (args.getOrNull(0)?.asText()?.length ?: 0).toDouble()
+                    "length", "len", "длина" -> (args.getOrNull(0)?.asText()?.length ?: 0).toDouble()
                     else -> 0.0
                 }
             )

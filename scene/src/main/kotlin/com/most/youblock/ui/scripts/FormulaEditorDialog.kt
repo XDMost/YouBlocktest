@@ -180,13 +180,14 @@ private fun tryReadVarEnd(expr: String, start: Int): Int? {
     return closeIdx + 1
 }
 
+private val piWordRegex = Regex("""(?<![\p{L}\p{N}_])(пи|pi)(?![\p{L}\p{N}_])""", RegexOption.IGNORE_CASE)
+
 /** Простой безопасный вычислитель числовых выражений для предпросмотра кнопкой «Вычислить». */
 private fun tryEvaluatePreview(raw: String, isEn: Boolean): String {
     val expr = raw.trim()
         .replace('×', '*')
         .replace('÷', '/')
-        .replace("пи", Math.PI.toString(), ignoreCase = true)
-        .replace("pi", Math.PI.toString(), ignoreCase = true)
+        .replace(piWordRegex, Math.PI.toString())
     if (expr.isEmpty()) return if (isEn) "Empty expression" else "Пустое выражение"
 
     var depth = 0
@@ -288,14 +289,18 @@ private class SimpleMathParser(private val s: String) {
             val name = s.substring(start, pos).lowercase()
             skipWs()
             if (!match('(')) error("Unknown symbol $name")
+            val isRandomFn = name == "random" || name == "rand" || name == "случайное"
             val args = mutableListOf<Double>()
             skipWs()
             if (!match(')')) {
                 args.add(parseExpr())
                 while (true) {
                     skipWs()
-                    if (match(',')) args.add(parseExpr())
-                    else break
+                    when {
+                        match(',') || match(';') -> args.add(parseExpr())
+                        isRandomFn && (matchWord("до") || matchWord("to")) -> args.add(parseExpr())
+                        else -> break
+                    }
                 }
                 skipWs()
                 if (!match(')')) error("Missing )")
@@ -305,13 +310,29 @@ private class SimpleMathParser(private val s: String) {
                 "round", "округлить" -> round(args[0])
                 "floor", "вниз" -> floor(args[0])
                 "ceil", "вверх" -> ceil(args[0])
-                "sqrt", "корень" -> sqrt(args[0])
+                "sqrt", "корень" -> if (args[0] < 0.0) 0.0 else sqrt(args[0])
                 "sin", "синус" -> sin(Math.toRadians(args[0]))
                 "cos", "косинус" -> cos(Math.toRadians(args[0]))
                 "tan", "тангенс" -> tan(Math.toRadians(args[0]))
-                "min", "минимум" -> min(args[0], args[1])
-                "max", "максимум" -> max(args[0], args[1])
-                "pow", "степень" -> args[0].pow(args[1])
+                "min", "минимум" -> args.minOrNull() ?: 0.0
+                "max", "максимум" -> args.maxOrNull() ?: 0.0
+                "pow", "степень" -> args[0].pow(args[1]).let { if (it.isFinite()) it else 0.0 }
+                "random", "rand", "случайное" -> {
+                    if (args.isEmpty()) {
+                        kotlin.random.Random.nextDouble()
+                    } else {
+                        val lo = min(args[0], args.getOrElse(1) { 0.0 })
+                        val hi = max(args[0], args.getOrElse(1) { 0.0 })
+                        val isInt = args.size >= 2 &&
+                            abs(lo - round(lo)) < 1e-9 && abs(hi - round(hi)) < 1e-9 &&
+                            lo >= Long.MIN_VALUE.toDouble() && hi < Long.MAX_VALUE.toDouble()
+                        when {
+                            abs(hi - lo) < 1e-9 -> lo
+                            isInt -> kotlin.random.Random.nextLong(round(lo).toLong(), round(hi).toLong() + 1L).toDouble()
+                            else -> lo + kotlin.random.Random.nextDouble() * (hi - lo)
+                        }
+                    }
+                }
                 else -> error("Unknown fn $name")
             }
         }
@@ -324,6 +345,15 @@ private class SimpleMathParser(private val s: String) {
             return true
         }
         return false
+    }
+
+    private fun matchWord(word: String): Boolean {
+        val end = pos + word.length
+        if (end > s.length) return false
+        if (!s.substring(pos, end).equals(word, ignoreCase = true)) return false
+        if (end < s.length && (s[end].isLetterOrDigit() || s[end] == '_')) return false
+        pos = end
+        return true
     }
 }
 
@@ -983,7 +1013,7 @@ private fun FormulaCategoryPickerPanel(
             FormulaPickerCat.FUNCTIONS -> if (isEn) {
                 listOf(
                     "join(\"\", \"\")" to ("join(\"\", \"\")" to 6),
-                    "random(…)" to ("random()" to 1),
+                    "random(1 to 2)" to ("random(1 to 2)" to 0),
                     "abs(…)" to ("abs()" to 1),
                     "round(…)" to ("round()" to 1),
                     "floor(…)" to ("floor()" to 1),
@@ -995,12 +1025,13 @@ private fun FormulaCategoryPickerPanel(
                     "min(a, b)" to ("min(, )" to 3),
                     "max(a, b)" to ("max(, )" to 3),
                     "pow(a, b)" to ("pow(, )" to 3),
+                    "length(…)" to ("length()" to 1),
                     "pi" to ("pi" to 0)
                 )
             } else {
                 listOf(
                     "соединить(\"\", \"\")" to ("соединить(\"\", \"\")" to 6),
-                    "случайное(…)" to ("случайное()" to 1),
+                    "случайное(1 до 2)" to ("случайное(1 до 2)" to 0),
                     "модуль(…)" to ("модуль()" to 1),
                     "округлить(…)" to ("округлить()" to 1),
                     "вниз(…)" to ("вниз()" to 1),
@@ -1012,6 +1043,7 @@ private fun FormulaCategoryPickerPanel(
                     "минимум(a, b)" to ("минимум(, )" to 3),
                     "максимум(a, b)" to ("максимум(, )" to 3),
                     "степень(a, b)" to ("степень(, )" to 3),
+                    "длина(…)" to ("длина()" to 1),
                     "пи" to ("пи" to 0)
                 )
             }
