@@ -458,6 +458,7 @@ fun BrickActionMenuDialog(
     elseToggleLabel: String? = null,
     onToggleElse: (() -> Unit)? = null,
     onEditVarStyle: (() -> Unit)? = null,
+    styleActionLabel: String? = null,
     onToggleFreeze: () -> Unit,
     onEditParams: () -> Unit,
     onDuplicate: () -> Unit,
@@ -519,7 +520,7 @@ fun BrickActionMenuDialog(
 
                 if (onEditVarStyle != null) {
                     MenuActionRow(
-                        label = if (isEn) "Variable style" else "Стиль переменной",
+                        label = styleActionLabel ?: if (isEn) "Variable style" else "Стиль переменной",
                         accent = Color(BrickCategory.DATA.colorHex),
                         onClick = onEditVarStyle,
                         modifier = Modifier.testTag("brick_menu_var_style")
@@ -673,13 +674,23 @@ fun BrickEditDialog(
     var showVarStyle by remember { mutableStateOf(false) }
 
     if (showVarStyle) {
+        val isTextStyle = def.typeId == "show_text"
         VariableStyleDialog(
             isEn = isEn,
-            initialSample = draft["name"]?.takeIf { it.isNotBlank() } ?: "555",
+            initialSample = if (isTextStyle) {
+                if (isEn) "Sample text" else "Пример текста"
+            } else {
+                draft["name"]?.takeIf { it.isNotBlank() } ?: "555"
+            },
             initialSize = draft["size"]?.toIntOrNull() ?: 28,
             initialAlign = draft["align"] ?: "center",
             initialColorHex = draft["color"] ?: "#E4E6DE",
             initialOpacity = draft["alpha"]?.toIntOrNull() ?: 100,
+            dialogTitle = if (isTextStyle) {
+                if (isEn) "Text style" else "Стиль текста"
+            } else {
+                null
+            },
             onConfirm = { sizePx, alignVal, colorHexVal, opacityPct ->
                 draft["size"] = sizePx.toString()
                 draft["align"] = alignVal
@@ -852,9 +863,57 @@ fun BrickEditDialog(
                             }
                         }
                     }
-                    if (def.typeId == "show_var") {
+                    if (def.typeId == "set_var_color" || def.typeId == "set_text_color") {
+                        val swatches = listOf(
+                            "#FFFFFF", "#141414", "#FF4A4A", "#38C76A",
+                            "#3B82F6", "#FACC15", "#FB923C", "#C084FC",
+                            "#F472B6", "#22D3EE", "#9CA3AF"
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            for (hex in swatches) {
+                                val swatchColor = try {
+                                    Color(android.graphics.Color.parseColor(hex))
+                                } catch (_: Throwable) {
+                                    Color.White
+                                }
+                                val selected = draft["color"]?.trim().equals(hex, ignoreCase = true)
+                                Box(
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(CircleShape)
+                                        .clickable { draft["color"] = hex }
+                                        .testTag("brick_color_swatch_${hex.removePrefix("#")}"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .clip(CircleShape)
+                                            .background(swatchColor)
+                                            .border(
+                                                width = if (selected) 2.5.dp else 1.dp,
+                                                color = if (selected) Color.White else DialogBorder,
+                                                shape = CircleShape
+                                            )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (def.typeId == "show_var" || def.typeId == "show_text") {
+                        val isTextStyle = def.typeId == "show_text"
                         MenuActionRow(
-                            label = if (isEn) "Variable style" else "Стиль переменной",
+                            label = if (isTextStyle) {
+                                if (isEn) "Text style" else "Стиль текста"
+                            } else {
+                                if (isEn) "Variable style" else "Стиль переменной"
+                            },
                             accent = Color(BrickCategory.DATA.colorHex),
                             onClick = { showVarStyle = true },
                             modifier = Modifier.testTag("brick_edit_var_style")

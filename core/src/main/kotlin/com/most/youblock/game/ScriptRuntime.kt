@@ -332,6 +332,20 @@ data class VariableDisplay(
     }
 }
 
+/** Параметры независимого экранного текста (не привязанного к видимоcти/координатам объекта). */
+data class TextDisplay(
+    val key: String,
+    var text: String = "",
+    var x: Float = 0f,
+    var y: Float = 200f,
+    var size: Float = 28f,
+    var fontName: String = "",
+    var align: String = "center",
+    var colorHex: String = "",
+    var alpha: Float = 1f,
+    var visible: Boolean = false
+)
+
 /** Экранный виртуальный джойстик, управляемый касаниями. */
 class JoystickState(
     val name: String,
@@ -422,6 +436,7 @@ class ScriptEngine(
     private val activeMusics = ArrayList<PlayingMusic>()
     private val variables = LinkedHashMap<String, String>()
     private val variableDisplays = LinkedHashMap<String, VariableDisplay>()
+    private val textDisplays = LinkedHashMap<String, TextDisplay>()
     private data class PendingPhysicsSpec(
         var physicsEnabled: Boolean? = null,
         var isStaticBody: Boolean? = null,
@@ -523,6 +538,19 @@ class ScriptEngine(
     fun getVisibleVariableDisplays(): List<VariableDisplay> {
         if (variableDisplays.isEmpty()) return emptyList()
         return variableDisplays.values.filter { it.visible }
+    }
+
+    private fun resolveTextDisplayKey(owner: ObjectRuntimeState, brick: RuntimeBrick): String {
+        val explicit = brick.str("target").trim()
+        return if (explicit.isNotEmpty()) explicit.lowercase() else owner.name.ifBlank { "__text__" }.lowercase()
+    }
+
+    private fun getOrCreateTextDisplay(key: String): TextDisplay =
+        textDisplays.getOrPut(key) { TextDisplay(key = key) }
+
+    fun getVisibleTextDisplays(): List<TextDisplay> {
+        if (textDisplays.isEmpty()) return emptyList()
+        return textDisplays.values.filter { it.visible && it.text.isNotBlank() }
     }
 
     fun getVisibleJoysticks(): List<JoystickState> {
@@ -1088,6 +1116,13 @@ class ScriptEngine(
                 }
             }
             "forever" -> {
+                val endIdx = fiber.stack.jumpForward.getOrElse(idx) { -1 }
+                if (fiber.loops.isEmpty() && endIdx >= 0 && endIdx + 1 < fiber.stack.bricks.size) {
+                    val nextType = fiber.stack.bricks[endIdx + 1].typeId
+                    if (nextType != "end_loop" && nextType != "end_if" && nextType != "else_branch") {
+                        pendingSpawn.add(ScriptFiber(owner = fiber.owner, stack = fiber.stack, pc = endIdx + 1))
+                    }
+                }
                 fiber.loops.add(LoopFrame(startIndex = idx, remaining = 0, isForever = true))
                 fiber.pc++
             }
@@ -1303,55 +1338,73 @@ class ScriptEngine(
                 fiber.pc++
             }
             "set_text" -> {
-                val txt = evalText(obj, brick.str("text")).takeIf { it.isNotBlank() }
-                for (t in resolvePhysicsTargets(obj, brick.str("target"))) t.overlayText = txt
+                val key = resolveTextDisplayKey(obj, brick)
+                val d = getOrCreateTextDisplay(key)
+                d.text = evalText(obj, brick.str("text"))
+                if (d.text.isNotBlank()) d.visible = true
                 fiber.pc++
             }
             "change_text" -> {
-                val add = evalText(obj, brick.str("text"))
-                for (t in resolvePhysicsTargets(obj, brick.str("target"))) {
-                    t.overlayText = ((t.overlayText ?: "") + add).takeIf { it.isNotBlank() }
-                }
+                val key = resolveTextDisplayKey(obj, brick)
+                val d = getOrCreateTextDisplay(key)
+                d.text += evalText(obj, brick.str("text"))
+                if (d.text.isNotBlank()) d.visible = true
                 fiber.pc++
             }
             "show_text" -> {
-                for (t in resolvePhysicsTargets(obj, brick.str("target"))) {
-                    brick.params["x"]?.let { rawX -> t.overlayTextX = evalNumber(obj, rawX, t.overlayTextX) }
-                    brick.params["y"]?.let { rawY -> t.overlayTextY = evalNumber(obj, rawY, t.overlayTextY) }
-                    t.overlayTextUseCustomPos = true
-                    t.overlayTextVisible = true
+                val key = resolveTextDisplayKey(obj, brick)
+                val d = getOrCreateTextDisplay(key)
+                brick.params["x"]?.let { rawX -> d.x = evalNumber(obj, rawX, d.x) }
+                brick.params["y"]?.let { rawY -> d.y = evalNumber(obj, rawY, d.y) }
+                brick.params["size"]?.takeIf { it.isNotBlank() }?.let { rawS ->
+                    d.size = evalNumber(obj, rawS, d.size).coerceIn(6f, 200f)
                 }
+                brick.params["align"]?.takeIf { it.isNotBlank() }?.let { rawA ->
+                    val norm = rawA.trim().lowercase()
+                    if (norm in setOf("left", "center", "right")) d.align = norm
+                }
+                brick.params["color"]?.takeIf { it.isNotBlank() }?.let { rawC ->
+                    d.colorHex = rawC.trim().trim('\'', '"')
+                }
+                brick.params["alpha"]?.takeIf { it.isNotBlank() }?.let { rawOp ->
+                    val pct = evalNumber(obj, rawOp, 100f).coerceIn(0f, 100f)
+                    d.alpha = (pct / 100f).coerceIn(0f, 1f)
+                }
+                d.visible = true
                 fiber.pc++
             }
             "hide_text" -> {
-                for (t in resolvePhysicsTargets(obj, brick.str("target"))) {
-                    t.overlayTextVisible = false
-                }
+                val key = resolveTextDisplayKey(obj, brick)
+                textDisplays[key]?.visible = false
                 fiber.pc++
             }
             "set_text_pos" -> {
-                for (t in resolvePhysicsTargets(obj, brick.str("target"))) {
-                    t.overlayTextX = evalNumber(obj, brick.str("x", t.overlayTextX.toString()), t.overlayTextX)
-                    t.overlayTextY = evalNumber(obj, brick.str("y", t.overlayTextY.toString()), t.overlayTextY)
-                    t.overlayTextUseCustomPos = true
-                }
+                val key = resolveTextDisplayKey(obj, brick)
+                val d = getOrCreateTextDisplay(key)
+                d.x = evalNumber(obj, brick.str("x", d.x.toString()), d.x)
+                d.y = evalNumber(obj, brick.str("y", d.y.toString()), d.y)
                 fiber.pc++
             }
             "set_text_size" -> {
-                for (t in resolvePhysicsTargets(obj, brick.str("target"))) {
-                    t.overlayTextSize = evalNumber(obj, brick.str("size", "28"), t.overlayTextSize).coerceIn(6f, 200f)
-                }
+                val key = resolveTextDisplayKey(obj, brick)
+                val d = getOrCreateTextDisplay(key)
+                d.size = evalNumber(obj, brick.str("size", "28"), d.size).coerceIn(6f, 200f)
                 fiber.pc++
             }
             "set_text_font" -> {
+                val key = resolveTextDisplayKey(obj, brick)
                 val rawFont = brick.str("font").trim()
                 val normalized = if (
                     rawFont.equals("По умолчанию", ignoreCase = true) ||
                     rawFont.equals("Default", ignoreCase = true)
                 ) "" else rawFont
-                for (t in resolvePhysicsTargets(obj, brick.str("target"))) {
-                    t.overlayTextFont = normalized
-                }
+                getOrCreateTextDisplay(key).fontName = normalized
+                fiber.pc++
+            }
+            "set_text_color" -> {
+                val key = resolveTextDisplayKey(obj, brick)
+                val rawColor = evalText(obj, brick.str("color", "#FFFFFF")).trim().trim('\'', '"')
+                getOrCreateTextDisplay(key).colorHex = rawColor
                 fiber.pc++
             }
             "set_look" -> {
@@ -1534,6 +1587,14 @@ class ScriptEngine(
                         rawFont.equals("Default", ignoreCase = true)
                     ) "" else rawFont
                     getOrCreateDisplay(name).fontName = normalized
+                }
+                fiber.pc++
+            }
+            "set_var_color" -> {
+                val name = brick.str("name").trim()
+                if (name.isNotEmpty()) {
+                    val rawColor = evalText(obj, brick.str("color", "#FFFFFF")).trim().trim('\'', '"')
+                    getOrCreateDisplay(name).colorHex = rawColor
                 }
                 fiber.pc++
             }

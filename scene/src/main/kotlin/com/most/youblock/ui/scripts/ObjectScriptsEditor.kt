@@ -209,7 +209,7 @@ fun ObjectScriptsEditor(
         blocks.mapNotNull { b ->
             when (b.typeId) {
                 "set_var", "change_var", "show_var", "hide_var",
-                "set_var_pos", "set_var_size", "set_var_font", "set_var_text" ->
+                "set_var_pos", "set_var_size", "set_var_font", "set_var_color", "set_var_text" ->
                     b.valueOf("name").trim().takeIf { it.isNotEmpty() }
                 "get_textfield_text", "bind_joystick_var" ->
                     b.valueOf("var").trim().takeIf { it.isNotEmpty() }
@@ -484,12 +484,17 @@ fun ObjectScriptsEditor(
                 } else {
                     null
                 },
-                onEditVarStyle = if (def.typeId == "show_var") {
+                onEditVarStyle = if (def.typeId == "show_var" || def.typeId == "show_text") {
                     {
                         val cur = blocks[index]
                         menuBlock = null
                         varStyleTarget = cur
                     }
+                } else {
+                    null
+                },
+                styleActionLabel = if (def.typeId == "show_text") {
+                    if (isEn) "Text style" else "Стиль текста"
                 } else {
                     null
                 },
@@ -809,13 +814,23 @@ fun ObjectScriptsEditor(
         val index = blocks.indexOfFirst { it.id == targetBlock.id }
         if (index >= 0) {
             val currentBlock = blocks[index]
+            val isTextStyle = currentBlock.typeId == "show_text"
             VariableStyleDialog(
                 isEn = isEn,
-                initialSample = currentBlock.valueOf("name").ifBlank { "555" },
+                initialSample = if (isTextStyle) {
+                    if (isEn) "Sample text" else "Пример текста"
+                } else {
+                    currentBlock.valueOf("name").ifBlank { "555" }
+                },
                 initialSize = currentBlock.params["size"]?.toIntOrNull() ?: 28,
                 initialAlign = currentBlock.params["align"] ?: "center",
                 initialColorHex = currentBlock.params["color"] ?: "#E4E6DE",
                 initialOpacity = currentBlock.params["alpha"]?.toIntOrNull() ?: 100,
+                dialogTitle = if (isTextStyle) {
+                    if (isEn) "Text style" else "Стиль текста"
+                } else {
+                    null
+                },
                 onConfirm = { sizePx, alignVal, colorHexVal, opacityPct ->
                     val updated = blocks.toMutableList()
                     val newParams = currentBlock.params.toMutableMap()

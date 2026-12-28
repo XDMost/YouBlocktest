@@ -4460,23 +4460,9 @@ class YouBlockGame(
         } else {
             emptyList()
         }
-        val objectTexts = if (!isLoading && activeRender != null) {
-            activeRender.scriptEngine.objects.mapNotNull { obj ->
-                val text = obj.overlayText
-                if (obj.visible && obj.overlayTextVisible && !text.isNullOrBlank()) {
-                    val proj = if (obj.overlayTextUseCustomPos) {
-                        Vector3(obj.overlayTextX, obj.overlayTextY, 0f)
-                    } else {
-                        Vector3(obj.x, obj.y, obj.z)
-                    }
-                    viewport.project(proj)
-                    proj.y = Gdx.graphics.height - proj.y
-                    uiViewport.unproject(proj)
-                    ObjectTextEntry(proj.x, proj.y, text, obj.overlayTextSize, obj.overlayTextFont)
-                } else {
-                    null
-                }
-            }
+        val is3dScene = activeRender != null && (activeRender.models.isNotEmpty() || activeRender.pbrScenes.isNotEmpty())
+        val visibleTexts = if (!isLoading && activeRender != null) {
+            activeRender.scriptEngine.getVisibleTextDisplays()
         } else {
             emptyList()
         }
@@ -4574,52 +4560,84 @@ class YouBlockGame(
             font.draw(batch, txt, rx + padX, ry + bh - padY)
         }
 
-        // Обычный текст объекта (блок «Задать текст»)
+        // Независимые экранные тексты (блоки «Задать текст», «Показать текст», «Цвет текста»)
         if (activeRender != null) {
-            for (t in objectTexts) {
+            for (t in visibleTexts) {
+                val px: Float
+                val py: Float
+                if (is3dScene) {
+                    px = worldW * 0.5f + t.x
+                    py = worldH * 0.5f + t.y
+                } else {
+                    val proj = Vector3(t.x, t.y, 0f)
+                    viewport.project(proj)
+                    proj.y = Gdx.graphics.height - proj.y
+                    uiViewport.unproject(proj)
+                    px = proj.x
+                    py = proj.y
+                }
+
                 val tf = getFontFor(activeRender, t.fontName)
                 val prevScaleX = tf.data.scaleX
                 val prevScaleY = tf.data.scaleY
                 val scale = (t.size / 26f).coerceIn(0.25f, 6f)
                 tf.data.setScale(scale)
-                tf.color = ICON
+                val baseTxtColor = if (t.colorHex.isNotBlank()) {
+                    resolveScriptColor(t.colorHex) ?: ICON
+                } else {
+                    ICON
+                }
+                tf.setColor(baseTxtColor.r, baseTxtColor.g, baseTxtColor.b, baseTxtColor.a * t.alpha.coerceIn(0f, 1f))
                 layout.setText(tf, t.text)
-                tf.draw(batch, t.text, t.x - layout.width * 0.5f, t.y + layout.height * 0.5f)
+                val drawX = when (t.align) {
+                    "left" -> px
+                    "right" -> px - layout.width
+                    else -> px - layout.width * 0.5f
+                }
+                tf.draw(batch, t.text, drawX, py + layout.height * 0.5f)
                 tf.data.setScale(prevScaleX, prevScaleY)
                 tf.color = Color.WHITE
             }
         }
         font.data.setScale(1f)
 
-        // Видимые переменные как простой текст с позицией, шрифтом, размером и подписью
+        // Видимые переменные как независимый экранный текст с позицией, шрифтом, цветом, размером и подписью
         if (activeRender != null) {
             for (v in visibleVars) {
                 val text = v.displayText()
                 if (text.isEmpty()) continue
-                val proj = Vector3(v.x, v.y, 0f)
-                viewport.project(proj)
-                proj.y = Gdx.graphics.height - proj.y
-                uiViewport.unproject(proj)
+                val px: Float
+                val py: Float
+                if (is3dScene) {
+                    px = worldW * 0.5f + v.x
+                    py = worldH * 0.5f + v.y
+                } else {
+                    val proj = Vector3(v.x, v.y, 0f)
+                    viewport.project(proj)
+                    proj.y = Gdx.graphics.height - proj.y
+                    uiViewport.unproject(proj)
+                    px = proj.x
+                    py = proj.y
+                }
 
                 val vf = getFontFor(activeRender, v.fontName)
                 val prevScaleX = vf.data.scaleX
                 val prevScaleY = vf.data.scaleY
                 val scale = (v.size / 26f).coerceIn(0.25f, 6f)
                 vf.data.setScale(scale)
-                val baseVarColor = try {
-                    val clean = v.colorHex.trim().removePrefix("#")
-                    if (clean.length == 6 || clean.length == 8) Color.valueOf(clean) else ICON
-                } catch (_: Throwable) {
+                val baseVarColor = if (v.colorHex.isNotBlank()) {
+                    resolveScriptColor(v.colorHex) ?: ICON
+                } else {
                     ICON
                 }
                 vf.setColor(baseVarColor.r, baseVarColor.g, baseVarColor.b, baseVarColor.a * v.alpha.coerceIn(0f, 1f))
                 layout.setText(vf, text)
                 val drawX = when (v.align) {
-                    "left" -> proj.x
-                    "right" -> proj.x - layout.width
-                    else -> proj.x - layout.width * 0.5f
+                    "left" -> px
+                    "right" -> px - layout.width
+                    else -> px - layout.width * 0.5f
                 }
-                vf.draw(batch, text, drawX, proj.y + layout.height * 0.5f)
+                vf.draw(batch, text, drawX, py + layout.height * 0.5f)
                 vf.data.setScale(prevScaleX, prevScaleY)
                 vf.color = Color.WHITE
             }

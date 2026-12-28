@@ -104,6 +104,7 @@ fun VariableStyleDialog(
     initialAlign: String = "center",
     initialColorHex: String = "#E4E6DE",
     initialOpacity: Int = 100,
+    dialogTitle: String? = null,
     onConfirm: (sizePx: Int, align: String, colorHex: String, opacityPct: Int) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -204,7 +205,7 @@ fun VariableStyleDialog(
                     SlidersGlyph(color = VarStyleAccent, modifier = Modifier.size(22.dp))
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(
-                        text = if (isEn) "Variable style" else "Стиль переменной",
+                        text = dialogTitle ?: if (isEn) "Variable style" else "Стиль переменной",
                         color = VarStyleTextPrimary,
                         fontSize = 18.sp,
                         fontFamily = titleFont,

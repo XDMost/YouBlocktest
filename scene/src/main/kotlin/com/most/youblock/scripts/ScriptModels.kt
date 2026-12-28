@@ -905,6 +905,18 @@ object BrickCatalog {
             subcategory = BrickSubcategory.VARIABLES
         ),
         BrickTypeDef(
+            typeId = "set_var_color",
+            category = BrickCategory.DATA,
+            shape = BrickShape.STACK,
+            templateRu = "Цвет {name} = {color}",
+            templateEn = "Color of {name} = {color}",
+            params = listOf(
+                BrickParamDef("name", "Переменная", "Variable", BrickParamType.VARIABLE, "счёт"),
+                BrickParamDef("color", "Цвет", "Color", BrickParamType.TEXT, "#FFFFFF")
+            ),
+            subcategory = BrickSubcategory.VARIABLES
+        ),
+        BrickTypeDef(
             typeId = "set_text",
             category = BrickCategory.DATA,
             shape = BrickShape.STACK,
@@ -977,6 +989,17 @@ object BrickCatalog {
             templateEn = "Text font = {font}",
             params = listOf(
                 BrickParamDef("font", "Шрифт", "Font", BrickParamType.FONT, "По умолчанию")
+            ),
+            subcategory = BrickSubcategory.TEXT
+        ),
+        BrickTypeDef(
+            typeId = "set_text_color",
+            category = BrickCategory.DATA,
+            shape = BrickShape.STACK,
+            templateRu = "Цвет текста = {color}",
+            templateEn = "Text color = {color}",
+            params = listOf(
+                BrickParamDef("color", "Цвет", "Color", BrickParamType.TEXT, "#FFFFFF")
             ),
             subcategory = BrickSubcategory.TEXT
         ),
@@ -1773,13 +1796,6 @@ object BrickCatalog {
             withTarget("set_brightness", "Яркость {target}: {brightness}%", "Set brightness of {target} to {brightness}%"),
             withTarget("change_brightness", "Изменить яркость {target} на {delta}%", "Change brightness of {target} by {delta}%"),
             withTarget("say_text", "{target} говорит: {text}", "{target} says: {text}"),
-            withTarget("set_text", "Текст на {target}: {text}", "Set text on {target}: {text}"),
-            withTarget("change_text", "Добавить к тексту {target}: {text}", "Append text on {target}: {text}"),
-            withTarget("show_text", "Показать текст {target} в X: {x} Y: {y}", "Show text of {target} at X: {x} Y: {y}"),
-            withTarget("hide_text", "Скрыть текст {target}", "Hide text of {target}"),
-            withTarget("set_text_pos", "Позиция текста {target} X: {x} Y: {y}", "Text position of {target} X: {x} Y: {y}"),
-            withTarget("set_text_size", "Размер текста {target} = {size}", "Text size of {target} = {size}"),
-            withTarget("set_text_font", "Шрифт текста {target} = {font}", "Text font of {target} = {font}"),
             withTarget("set_look", "Образ для {target}: {look}", "Set look of {target} to {look}"),
             withTarget("next_look", "Следующий образ у {target}", "Next look of {target}"),
             // 3D перемещение / поворот / масштаб
