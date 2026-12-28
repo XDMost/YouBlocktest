@@ -78,6 +78,7 @@ object FormulaEngine {
         data class Num(val v: Double) : Token()
         data class Str(val v: String) : Token()
         data class Ident(val name: String) : Token()
+        data class Var(val name: String) : Token()
         data class Op(val s: String) : Token()
         data object LParen : Token()
         data object RParen : Token()
@@ -127,6 +128,11 @@ object FormulaEngine {
                     out.add(Token.Op(input.substring(i, i + 2)))
                     i += 2
                 }
+                c == '*' && !isValueToken(out.lastOrNull()) && tryReadVarToken(input, i)?.let { (varName, nextIdx) ->
+                    out.add(Token.Var(varName))
+                    i = nextIdx
+                    true
+                } == true -> Unit
                 c in "+-*/%^=<>" -> {
                     out.add(Token.Op(c.toString()))
                     i++
@@ -153,6 +159,19 @@ object FormulaEngine {
             }
         }
         return out
+    }
+
+    private fun isValueToken(token: Token?): Boolean =
+        token is Token.Num || token is Token.Str || token is Token.Ident || token is Token.Var || token == Token.RParen
+
+    private fun tryReadVarToken(input: String, start: Int): Pair<String, Int>? {
+        val closeIdx = input.indexOf('*', start + 1)
+        if (closeIdx <= start + 1) return null
+        val raw = input.substring(start + 1, closeIdx)
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return null
+        if (raw.any { it in "(),;\"'\n\r+-/%^=<>" }) return null
+        return trimmed to (closeIdx + 1)
     }
 
     private fun isTwoCharOp(s: String, i: Int): Boolean {
@@ -299,6 +318,10 @@ object FormulaEngine {
             return when (val t = next()) {
                 is Token.Num -> Value.Num(t.v)
                 is Token.Str -> Value.Str(t.v)
+                is Token.Var -> {
+                    val name = t.name.trim()
+                    resolver(name) ?: resolver(name.lowercase()) ?: Value.Str("*$name*")
+                }
                 Token.LParen -> {
                     val v = parseOr()
                     if (peek() == Token.RParen) next()
@@ -331,6 +354,9 @@ object FormulaEngine {
         }
 
         private fun callFunction(name: String, args: List<Value>): Value {
+            if (name == "join" || name == "concat" || name == "соединить") {
+                return Value.Str(args.joinToString("") { it.asText() })
+            }
             val a = args.getOrNull(0)?.asDouble() ?: 0.0
             val b = args.getOrNull(1)?.asDouble() ?: 0.0
             return Value.Num(

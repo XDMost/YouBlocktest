@@ -108,6 +108,7 @@ private enum class FormulaPickerCat {
 private sealed class FormulaToken(val text: String, val accent: Color?) {
     class Str(text: String) : FormulaToken(text, Color(BrickCategory.LOOKS.colorHex))
     class Op(text: String) : FormulaToken(text, Color(BrickCategory.CONTROL.colorHex))
+    class Var(text: String) : FormulaToken(text, Color(BrickCategory.DATA.colorHex))
     class Word(text: String, accent: Color) : FormulaToken(text, accent)
     class Plain(text: String) : FormulaToken(text, null)
 }
@@ -129,6 +130,11 @@ private fun tokenizeFormula(expr: String, variables: Set<String>): List<FormulaT
                 result.add(FormulaToken.Str(expr.substring(i, end)))
                 i = end
             }
+            c == '*' && !isValueFormulaToken(result.lastOrNull()) && tryReadVarEnd(expr, i)?.let { end ->
+                result.add(FormulaToken.Var(expr.substring(i, end)))
+                i = end
+                true
+            } == true -> Unit
             c in "+-*/^%()=<>!," -> {
                 val two = if (i + 1 < expr.length) expr.substring(i, i + 2) else ""
                 if (two in setOf("<=", ">=", "!=", "==")) {
@@ -145,7 +151,7 @@ private fun tokenizeFormula(expr: String, variables: Set<String>): List<FormulaT
                 val word = expr.substring(i, j)
                 when {
                     word.toDoubleOrNull() != null -> result.add(FormulaToken.Plain(word))
-                    word in variables -> result.add(FormulaToken.Word(word, Color(BrickCategory.DATA.colorHex)))
+                    word in variables -> result.add(FormulaToken.Var(word))
                     word.equals("истина", true) || word.equals("ложь", true) ||
                         word.equals("true", true) || word.equals("false", true) ||
                         word.equals("и", true) || word.equals("или", true) || word.equals("не", true) ||
@@ -158,6 +164,20 @@ private fun tokenizeFormula(expr: String, variables: Set<String>): List<FormulaT
         }
     }
     return result
+}
+
+private fun isValueFormulaToken(token: FormulaToken?): Boolean =
+    token is FormulaToken.Str || token is FormulaToken.Var || token is FormulaToken.Plain ||
+        (token is FormulaToken.Op && token.text == ")") ||
+        (token is FormulaToken.Word && token.text.lowercase() !in setOf("and", "or", "not", "и", "или", "не"))
+
+private fun tryReadVarEnd(expr: String, start: Int): Int? {
+    val closeIdx = expr.indexOf('*', start + 1)
+    if (closeIdx <= start + 1) return null
+    val raw = expr.substring(start + 1, closeIdx)
+    if (raw.trim().isEmpty()) return null
+    if (raw.any { it in "(),;\"'\n\r+-/%^=<>" }) return null
+    return closeIdx + 1
 }
 
 /** Простой безопасный вычислитель числовых выражений для предпросмотра кнопкой «Вычислить». */
@@ -962,6 +982,7 @@ private fun FormulaCategoryPickerPanel(
         val items: List<Pair<String, Pair<String, Int>>> = when (category) {
             FormulaPickerCat.FUNCTIONS -> if (isEn) {
                 listOf(
+                    "join(\"\", \"\")" to ("join(\"\", \"\")" to 6),
                     "random(…)" to ("random()" to 1),
                     "abs(…)" to ("abs()" to 1),
                     "round(…)" to ("round()" to 1),
@@ -978,6 +999,7 @@ private fun FormulaCategoryPickerPanel(
                 )
             } else {
                 listOf(
+                    "соединить(\"\", \"\")" to ("соединить(\"\", \"\")" to 6),
                     "случайное(…)" to ("случайное()" to 1),
                     "модуль(…)" to ("модуль()" to 1),
                     "округлить(…)" to ("округлить()" to 1),
@@ -1052,7 +1074,10 @@ private fun FormulaCategoryPickerPanel(
             }
             FormulaPickerCat.DATA -> {
                 val list = if (variables.isNotEmpty()) variables else listOf(if (isEn) "score" else "счёт")
-                list.map { it to (it to 0) }
+                list.map { raw ->
+                    val marked = "*${raw.trim().trim('*')}*"
+                    marked to (marked to 0)
+                }
             }
         }
 
