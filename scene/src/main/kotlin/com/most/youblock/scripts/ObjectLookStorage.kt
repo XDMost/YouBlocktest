@@ -178,7 +178,8 @@ object ObjectLookStorage {
         if (resolvedModelId.isEmpty() && primitiveShape.isEmpty()) return emptyList()
 
         val label = if (resolvedModelId.isNotEmpty() && resolvedModelId != "__own__" && sceneDir != null) {
-            SceneAssetManager.load(sceneDir, SceneAssetManager.TYPE_MODELS)
+            val projectDir = SceneAssetManager.projectDirForScene(sceneDir)
+            SceneAssetManager.loadShared(projectDir, sceneDir, SceneAssetManager.TYPE_MODELS)
                 .firstOrNull { it.id == resolvedModelId }?.name ?: defaultLookName
         } else {
             defaultLookName

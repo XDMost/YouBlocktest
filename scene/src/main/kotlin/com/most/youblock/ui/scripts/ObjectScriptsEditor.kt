@@ -317,20 +317,21 @@ fun ObjectScriptsEditor(
         } else {
             emptyList()
         }
+        val projectDir = sceneDir?.let { SceneAssetManager.projectDirForScene(it) }
         val loadedSounds = if (sceneDir != null) {
-            withContext(Dispatchers.IO) { SceneAssetManager.load(sceneDir, SceneAssetManager.TYPE_SOUNDS).map { it.name } }
+            withContext(Dispatchers.IO) { SceneAssetManager.loadShared(projectDir, sceneDir, SceneAssetManager.TYPE_SOUNDS).map { it.name } }
         } else emptyList()
         val loadedFonts = if (sceneDir != null) {
-            withContext(Dispatchers.IO) { SceneAssetManager.load(sceneDir, SceneAssetManager.TYPE_FONTS).map { it.name } }
+            withContext(Dispatchers.IO) { SceneAssetManager.loadShared(projectDir, sceneDir, SceneAssetManager.TYPE_FONTS).map { it.name } }
         } else emptyList()
         val loadedSprites = if (sceneDir != null) {
-            withContext(Dispatchers.IO) { SceneAssetManager.load(sceneDir, SceneAssetManager.TYPE_SPRITES) }
+            withContext(Dispatchers.IO) { SceneAssetManager.loadShared(projectDir, sceneDir, SceneAssetManager.TYPE_SPRITES) }
         } else emptyList()
         val loadedModelAssets = if (sceneDir != null) {
-            withContext(Dispatchers.IO) { SceneAssetManager.load(sceneDir, SceneAssetManager.TYPE_MODELS) }
+            withContext(Dispatchers.IO) { SceneAssetManager.loadShared(projectDir, sceneDir, SceneAssetManager.TYPE_MODELS) }
         } else emptyList()
         val loadedVideos = if (sceneDir != null) {
-            withContext(Dispatchers.IO) { SceneAssetManager.load(sceneDir, SceneAssetManager.TYPE_VIDEO).map { it.name } }
+            withContext(Dispatchers.IO) { SceneAssetManager.loadShared(projectDir, sceneDir, SceneAssetManager.TYPE_VIDEO).map { it.name } }
         } else emptyList()
         val loadedObjects = if (sceneDir != null) {
             withContext(Dispatchers.IO) { SceneAssetManager.load(sceneDir, SceneAssetManager.TYPE_OBJECTS).map { it.name } }
@@ -684,17 +685,19 @@ fun ObjectScriptsEditor(
     if (pendingLookModelUris.isNotEmpty()) {
         val uris = pendingLookModelUris
         val sDir = sceneDir
+        val pDir = remember(sDir) { sDir?.let { SceneAssetManager.projectDirForScene(it) } }
+        val targetModelRoot = pDir ?: sDir
         val objDir = objectDir
         NameInputDialog(
             title = LanguageManager.get("new_model_title"),
             initialName = "",
             isTaken = { n ->
-                sDir != null && SceneAssetManager.isNameTaken(sDir, SceneAssetManager.TYPE_MODELS, n)
+                targetModelRoot != null && SceneAssetManager.isNameTaken(targetModelRoot, SceneAssetManager.TYPE_MODELS, n)
             },
             onDismiss = { pendingLookModelUris = emptyList() },
             onConfirm = { name ->
                 pendingLookModelUris = emptyList()
-                if (sDir == null || objDir == null) {
+                if (targetModelRoot == null || objDir == null) {
                     Toast.makeText(context, LanguageManager.get("looks_add_error"), Toast.LENGTH_SHORT).show()
                     return@NameInputDialog
                 }
@@ -702,13 +705,13 @@ fun ObjectScriptsEditor(
                     val result = withContext(Dispatchers.IO) {
                         val newModelId = SceneAssetManager.addModel(
                             context,
-                            sDir,
+                            targetModelRoot,
                             name,
                             uris,
                             SceneAssetManager.TYPE_MODELS
                         ) ?: return@withContext null
                         val updatedLooks = ObjectLookStorage.addModelLook(objDir, name, newModelId)
-                        val refreshedModels = SceneAssetManager.load(sDir, SceneAssetManager.TYPE_MODELS)
+                        val refreshedModels = SceneAssetManager.loadShared(pDir, sDir, SceneAssetManager.TYPE_MODELS)
                         updatedLooks to refreshedModels
                     }
                     if (result != null) {

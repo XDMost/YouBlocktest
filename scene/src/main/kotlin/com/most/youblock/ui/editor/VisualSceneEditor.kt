@@ -141,7 +141,8 @@ fun EyeCanvasButton(
     onClick: () -> Unit,
     contentDescription: String,
     modifier: Modifier = Modifier,
-    testTag: String = "scene_eye_button"
+    testTag: String = "scene_eye_button",
+    buttonSize: androidx.compose.ui.unit.Dp = 72.dp
 ) {
     val cardBg = Color(0xFF383838)
     val borderColor = Color(0xFF4A4A4A)
@@ -149,7 +150,7 @@ fun EyeCanvasButton(
 
     Box(
         modifier = modifier
-            .size(72.dp)
+            .size(buttonSize)
             .clip(RoundedCornerShape(16.dp))
             .background(cardBg)
             .border(1.dp, borderColor, RoundedCornerShape(16.dp))
@@ -158,7 +159,7 @@ fun EyeCanvasButton(
             .testTag(testTag),
         contentAlignment = Alignment.Center
     ) {
-        Canvas(modifier = Modifier.size(36.dp)) {
+        Canvas(modifier = Modifier.size(buttonSize * 0.5f)) {
             val w = size.width
             val h = size.height
             val cx = w * 0.5f

@@ -38,12 +38,16 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.rememberAsyncImagePainter
@@ -95,22 +99,20 @@ fun SceneEditor(
     var editingObject by remember { mutableStateOf<SceneAsset?>(null) }
     var editingStandaloneScript by remember { mutableStateOf<SceneAsset?>(null) }
     var showVisualEditor by remember { mutableStateOf(false) }
+    var showSharedFolder by remember { mutableStateOf(false) }
+    var sharedFolderInitialTab by remember { mutableStateOf("sprites") }
     var showNewScriptDialog by remember { mutableStateOf(false) }
     var standaloneScripts by remember { mutableStateOf<List<ObjectScriptSummary>>(emptyList()) }
 
+    val projectDir = remember(project.id) { ProjectManager.getProjectDir(project.id) }
     val sceneDir = remember(project.id, scene.id) { ProjectManager.getSceneDir(project.id, scene.id) }
-    val assetType: String? = when (activeTab) {
-        "objects" -> SceneAssetManager.TYPE_OBJECTS
-        "scripts" -> SceneAssetManager.TYPE_SCRIPTS
-        "sprites" -> SceneAssetManager.TYPE_SPRITES
-        "fonts" -> SceneAssetManager.TYPE_FONTS
-        "sounds" -> SceneAssetManager.TYPE_SOUNDS
-        "video" -> SceneAssetManager.TYPE_VIDEO
-        "models" -> SceneAssetManager.TYPE_MODELS
-        else -> null
+    val assetType: String = if (activeTab == "scripts") {
+        SceneAssetManager.TYPE_SCRIPTS
+    } else {
+        SceneAssetManager.TYPE_OBJECTS
     }
 
-    BackHandler(enabled = editingObject == null && editingStandaloneScript == null && !showVisualEditor) { onBack() }
+    BackHandler(enabled = editingObject == null && editingStandaloneScript == null && !showVisualEditor && !showSharedFolder) { onBack() }
 
     val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) pendingImage = uri
@@ -219,40 +221,20 @@ fun SceneEditor(
         }
     }
 
-    val tabs = listOf(
-        "objects" to LanguageManager.get("tab_objects"),
-        "scripts" to LanguageManager.get("tab_scripts"),
-        "sprites" to LanguageManager.get("tab_sprites"),
-        "sounds" to LanguageManager.get("tab_sounds"),
-        "fonts" to LanguageManager.get("tab_fonts"),
-        "video" to LanguageManager.get("tab_video"),
-        "models" to LanguageManager.get("tab_models")
-    )
-
     val onPlus: () -> Unit = {
         if (activeTab == "scripts") {
             showNewScriptDialog = true
-        } else if (assetType != null && sceneDir != null) {
-            when (assetType) {
-                SceneAssetManager.TYPE_FONTS -> pickFont.launch("*/*")
-                SceneAssetManager.TYPE_SOUNDS -> pickSound.launch("audio/*")
-                SceneAssetManager.TYPE_VIDEO -> pickVideo.launch("video/*")
-                SceneAssetManager.TYPE_MODELS -> pickModel.launch("*/*")
-                SceneAssetManager.TYPE_OBJECTS -> {
-                    if (sceneMode == "3d") modelChoiceOpen = true else pickImage.launch("image/*")
-                }
-                else -> pickImage.launch("image/*")
-            }
+        } else if (sceneDir != null) {
+            if (sceneMode == "3d") modelChoiceOpen = true else pickImage.launch("image/*")
         } else {
             Toast.makeText(context, LanguageManager.get("soon"), Toast.LENGTH_SHORT).show()
         }
     }
 
-    // Что показывать в меню модели: «Текстура» или «Удалить текстуру», если текстура уже есть
+    // Что показывать в меню объекта: «Текстура» или «Удалить текстуру», если текстура уже есть
     val textureActionFor: (SceneAsset) -> ItemAction = { a ->
         val d = sceneDir
-        val t = assetType
-        if (d != null && t != null && SceneAssetManager.hasTexture(d, t, a.id)) {
+        if (d != null && SceneAssetManager.hasTexture(d, assetType, a.id)) {
             ItemAction.REMOVE_TEXTURE
         } else {
             ItemAction.TEXTURE
@@ -476,8 +458,11 @@ fun SceneEditor(
             },
             onFromLibrary = {
                 modelChoiceOpen = false
-                if (sceneDir != null && SceneAssetManager.load(sceneDir, SceneAssetManager.TYPE_MODELS).isEmpty()) {
-                    activeTab = "models"
+                val hasModels = sceneDir != null &&
+                    SceneAssetManager.loadShared(projectDir, sceneDir, SceneAssetManager.TYPE_MODELS).isNotEmpty()
+                if (!hasModels) {
+                    sharedFolderInitialTab = "models"
+                    showSharedFolder = true
                     Toast.makeText(context, LanguageManager.get("models_first"), Toast.LENGTH_LONG).show()
                 } else {
                     modelPickerOpen = true
@@ -580,7 +565,9 @@ fun SceneEditor(
 
     // ---------- Выбор 3D модели для объекта (режим 3D) ----------
     if (modelPickerOpen) {
-        val modelItems = remember { sceneDir?.let { SceneAssetManager.load(it, SceneAssetManager.TYPE_MODELS) } ?: emptyList() }
+        val modelItems = remember(refreshTick, showSharedFolder) {
+            SceneAssetManager.loadShared(projectDir, sceneDir, SceneAssetManager.TYPE_MODELS)
+        }
         AssetPickerDialog(
             title = LanguageManager.get("pick_model_title"),
             items = modelItems,
@@ -604,7 +591,9 @@ fun SceneEditor(
 
     // ---------- Выбор спрайта для 2D объекта ----------
     spriteTarget?.let { target ->
-        val spriteItems = remember(target.id) { sceneDir?.let { SceneAssetManager.load(it, SceneAssetManager.TYPE_SPRITES) } ?: emptyList() }
+        val spriteItems = remember(target.id, refreshTick, showSharedFolder) {
+            SceneAssetManager.loadShared(projectDir, sceneDir, SceneAssetManager.TYPE_SPRITES)
+        }
         AssetPickerDialog(
             title = LanguageManager.get("pick_sprite_title"),
             items = spriteItems,
@@ -648,7 +637,9 @@ fun SceneEditor(
                 onDismiss = { textureTarget = null }
             )
         } else {
-            val spriteItems = remember(target.id) { sceneDir?.let { SceneAssetManager.load(it, SceneAssetManager.TYPE_SPRITES) } ?: emptyList() }
+            val spriteItems = remember(target.id, refreshTick, showSharedFolder) {
+                SceneAssetManager.loadShared(projectDir, sceneDir, SceneAssetManager.TYPE_SPRITES)
+            }
             AssetPickerDialog(
                 title = LanguageManager.get("pick_sprite_title"),
                 items = spriteItems,
@@ -714,40 +705,19 @@ fun SceneEditor(
         }
     }
 
-    val tabChip: @Composable (key: String, title: String, modifier: Modifier) -> Unit = { key, title, modifier ->
-        val isSelected = activeTab == key
-        Box(
-            modifier = modifier
-                .clip(RoundedCornerShape(12.dp))
-                .background(if (isSelected) textPrimary else cardBg)
-                .border(1.dp, if (isSelected) textPrimary else borderColor, RoundedCornerShape(12.dp))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null
-                ) { activeTab = key }
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            contentAlignment = Alignment.CenterStart
-        ) {
-            Text(
-                text = title,
-                color = if (isSelected) bgColor else textSecondary,
-                fontSize = 14.sp,
-                fontFamily = buttonFont
-            )
-        }
-    }
-
-    val plusButton: @Composable (() -> Unit) -> Unit = { onClick ->
+    val plusButton: @Composable (Dp, () -> Unit) -> Unit = { btnSize, onClick ->
         Box(
             modifier = Modifier
-                .size(72.dp)
+                .size(btnSize)
                 .clip(RoundedCornerShape(16.dp))
                 .background(cardBg)
                 .border(1.dp, borderColor, RoundedCornerShape(16.dp))
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onClick() },
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onClick() }
+                .semantics { contentDescription = LanguageManager.get("new_object_title") }
+                .testTag("scene_plus_button"),
             contentAlignment = Alignment.Center
         ) {
-            Canvas(modifier = Modifier.size(32.dp)) {
+            Canvas(modifier = Modifier.size(btnSize * 0.44f)) {
                 val stroke = 3.dp.toPx()
                 val cap = StrokeCap.Round
                 drawLine(textPrimary, Offset(size.width / 2, 0f), Offset(size.width / 2, size.height), stroke, cap)
@@ -756,17 +726,19 @@ fun SceneEditor(
         }
     }
 
-    val playButton: @Composable () -> Unit = {
+    val playButton: @Composable (Dp) -> Unit = { btnSize ->
         Box(
             modifier = Modifier
-                .size(72.dp)
+                .size(btnSize)
                 .clip(RoundedCornerShape(16.dp))
                 .background(cardBg)
                 .border(1.dp, borderColor, RoundedCornerShape(16.dp))
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onPlay() },
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onPlay() }
+                .semantics { contentDescription = LanguageManager.get("scripts_play") }
+                .testTag("scene_play_button"),
             contentAlignment = Alignment.Center
         ) {
-            Canvas(modifier = Modifier.size(32.dp)) {
+            Canvas(modifier = Modifier.size(btnSize * 0.44f)) {
                 val path = Path().apply {
                     moveTo(size.width * 0.2f, 0f)
                     lineTo(size.width * 0.2f, size.height)
@@ -780,7 +752,6 @@ fun SceneEditor(
 
     val contentArea: @Composable (Modifier) -> Unit = { modifier ->
         Box(modifier = modifier, contentAlignment = Alignment.Center) {
-            val currentTabTitle = tabs.find { it.first == activeTab }?.second ?: ""
             when {
                 activeTab == "scripts" -> {
                     SceneScriptsTab(
@@ -790,26 +761,9 @@ fun SceneEditor(
                         modifier = Modifier.fillMaxSize()
                     )
                 }
-                assetType == null -> {
-                    Text(
-                        text = "Содержимое вкладки:\n$currentTabTitle",
-                        color = textSecondary,
-                        fontFamily = buttonFont,
-                        textAlign = TextAlign.Center
-                    )
-                }
                 assets.isEmpty() -> {
                     Text(
-                        text = LanguageManager.get(
-                            when (assetType) {
-                                SceneAssetManager.TYPE_SPRITES -> "no_sprites"
-                                SceneAssetManager.TYPE_FONTS -> "no_fonts"
-                                SceneAssetManager.TYPE_SOUNDS -> "no_sounds"
-                                SceneAssetManager.TYPE_VIDEO -> "no_video"
-                                SceneAssetManager.TYPE_MODELS -> "no_models"
-                                else -> "no_objects"
-                            }
-                        ),
+                        text = LanguageManager.get("no_objects"),
                         color = textSecondary,
                         fontSize = 16.sp,
                         fontFamily = buttonFont,
@@ -983,7 +937,17 @@ fun SceneEditor(
         if (launcher != null) launcher() else showVisualEditor = true
     }
 
-    if (showVisualEditor) {
+    if (showSharedFolder) {
+        SharedAssetsScreen(
+            projectDir = projectDir,
+            sceneDir = sceneDir,
+            initialTab = sharedFolderInitialTab,
+            onBack = {
+                showSharedFolder = false
+                refreshTick++
+            }
+        )
+    } else if (showVisualEditor) {
         VisualSceneEditor(
             sceneDir = sceneDir,
             sceneName = scene.name,
@@ -1029,78 +993,97 @@ fun SceneEditor(
             onPlay = onPlay
         )
     } else if (isLandscape) {
+        val landscapeBtnSize = 64.dp
         Column(modifier = Modifier.fillMaxSize().background(bgColor)) {
             header()
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(12.dp))
+
+            ObjectsScriptsToggle(
+                activeTab = activeTab,
+                objectsLabel = LanguageManager.get("tab_objects"),
+                scriptsLabel = LanguageManager.get("tab_scripts"),
+                onSelect = { activeTab = it },
+                modifier = Modifier
+                    .widthIn(max = 420.dp)
+                    .padding(horizontal = 16.dp)
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
 
             Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                LazyColumn(
-                    modifier = Modifier
-                        .width(150.dp)
-                        .fillMaxHeight()
-                        .padding(bottom = 24.dp),
-                    contentPadding = PaddingValues(start = 16.dp, end = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)
-                ) {
-                    items(tabs) { (key, title) ->
-                        tabChip(key, title, Modifier.fillMaxWidth())
-                    }
-                }
-
-                contentArea(Modifier.weight(1f).fillMaxHeight())
+                contentArea(Modifier.weight(1f).fillMaxHeight().padding(start = 8.dp))
 
                 Column(
-                    modifier = Modifier.fillMaxHeight().padding(end = 24.dp),
-                    verticalArrangement = Arrangement.Center,
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .navigationBarsPadding()
+                        .padding(start = 12.dp, end = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    plusButton(onPlus)
-                    Spacer(modifier = Modifier.height(14.dp))
+                    plusButton(landscapeBtnSize, onPlus)
+                    FolderCanvasButton(
+                        onClick = {
+                            sharedFolderInitialTab = "sprites"
+                            showSharedFolder = true
+                        },
+                        contentDescription = LanguageManager.get("shared_folder_title"),
+                        buttonSize = landscapeBtnSize
+                    )
                     EyeCanvasButton(
                         onClick = openVisualEditor,
-                        contentDescription = LanguageManager.get("scene_editor_title")
+                        contentDescription = LanguageManager.get("scene_editor_title"),
+                        buttonSize = landscapeBtnSize
                     )
-                    Spacer(modifier = Modifier.height(14.dp))
-                    playButton()
+                    playButton(landscapeBtnSize)
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(12.dp))
         }
     } else {
+        val portraitBtnSize = 64.dp
         Column(modifier = Modifier.fillMaxSize().background(bgColor)) {
             header()
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            LazyRow(
-                modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(tabs) { (key, title) ->
-                    tabChip(key, title, Modifier)
-                }
-            }
+            ObjectsScriptsToggle(
+                activeTab = activeTab,
+                objectsLabel = LanguageManager.get("tab_objects"),
+                scriptsLabel = LanguageManager.get("tab_scripts"),
+                onSelect = { activeTab = it },
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
             contentArea(Modifier.weight(1f).fillMaxWidth())
 
             Row(
-                modifier = Modifier.fillMaxWidth().padding(bottom = 32.dp),
-                horizontalArrangement = Arrangement.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(top = 8.dp, bottom = 20.dp, start = 12.dp, end = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                plusButton(onPlus)
-                Spacer(modifier = Modifier.width(16.dp))
+                plusButton(portraitBtnSize, onPlus)
+                FolderCanvasButton(
+                    onClick = {
+                        sharedFolderInitialTab = "sprites"
+                        showSharedFolder = true
+                    },
+                    contentDescription = LanguageManager.get("shared_folder_title"),
+                    buttonSize = portraitBtnSize
+                )
                 EyeCanvasButton(
                     onClick = openVisualEditor,
-                    contentDescription = LanguageManager.get("scene_editor_title")
+                    contentDescription = LanguageManager.get("scene_editor_title"),
+                    buttonSize = portraitBtnSize
                 )
-                Spacer(modifier = Modifier.width(16.dp))
-                playButton()
+                playButton(portraitBtnSize)
             }
         }
     }

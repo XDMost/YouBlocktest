@@ -93,6 +93,15 @@ object SceneAssetManager {
     const val TYPE_VIDEO = "video"
     const val TYPE_MODELS = "models"
 
+    val SHARED_TYPES = setOf(TYPE_SPRITES, TYPE_FONTS, TYPE_SOUNDS, TYPE_VIDEO, TYPE_MODELS)
+
+    fun isSharedType(type: String): Boolean = type in SHARED_TYPES
+
+    /** Корневая папка проекта для папки сцены (<project>/scenes/<scene>). */
+    fun projectDirForScene(sceneDir: File): File? =
+        sceneDir.parentFile?.takeIf { it.name == "scenes" }?.parentFile?.takeIf { it.isDirectory }
+            ?: sceneDir.parentFile?.parentFile?.takeIf { it.isDirectory && File(it, "project.json").exists() }
+
     private fun typeDir(sceneDir: File, type: String): File =
         File(File(sceneDir, ASSETS_DIR), type)
 
@@ -254,8 +263,37 @@ object SceneAssetManager {
     }
 
     fun findSpriteImage(sceneDir: File, spriteId: String): String? {
-        val dir = findById(sceneDir, TYPE_SPRITES, spriteId) ?: return null
+        val projectDir = projectDirForScene(sceneDir)
+        val dir = projectDir?.let { findById(it, TYPE_SPRITES, spriteId) }
+            ?: findById(sceneDir, TYPE_SPRITES, spriteId)
+            ?: return null
         return File(dir, IMAGE_FILE).takeIf { it.exists() }?.absolutePath
+    }
+
+    /** Возвращает корневую папку (projectDir или sceneDir), в которой лежит ресурс с заданным id. */
+    fun findSharedOwnerDir(projectDir: File?, sceneDir: File?, type: String, id: String): File? {
+        if (projectDir != null && findById(projectDir, type, id) != null) return projectDir
+        if (sceneDir != null && findById(sceneDir, type, id) != null) return sceneDir
+        return null
+    }
+
+    /**
+     * Загружает общие ресурсы проекта (sprites, sounds, fonts, video, models),
+     * объединяя <projectDir>/assets/<type> с устаревшими ресурсами конкретной сцены <sceneDir>/assets/<type>.
+     */
+    fun loadShared(projectDir: File?, sceneDir: File?, type: String): List<SceneAsset> {
+        val merged = LinkedHashMap<String, SceneAsset>()
+        if (sceneDir != null) {
+            for (item in load(sceneDir, type)) {
+                merged[item.id] = item
+            }
+        }
+        if (projectDir != null && projectDir != sceneDir) {
+            for (item in load(projectDir, type)) {
+                merged[item.id] = item
+            }
+        }
+        return merged.values.sortedBy { it.createdAt }
     }
 
     /**
@@ -495,12 +533,39 @@ object SceneAssetManager {
         }
     }
 
-    /** Имена объектов, которые ссылаются на модель из библиотеки. */
+    /** Имена объектов, которые ссылаются на модель из библиотеки внутри одной сцены. */
     fun objectsUsingModel(sceneDir: File, modelId: String): List<String> {
         val dirs = typeDir(sceneDir, TYPE_OBJECTS).listFiles { f -> f.isDirectory } ?: return emptyList()
         return dirs.mapNotNull { d ->
             readMeta(d)?.takeIf { it.optString("modelId") == modelId }?.optString("name", d.name)
         }
+    }
+
+    /** Имена объектов во всех сценах проекта, которые ссылаются на общую модель. */
+    fun objectsUsingModelInProject(projectDir: File, modelId: String): List<String> {
+        val scenesDir = File(projectDir, "scenes")
+        val sceneFolders = scenesDir.listFiles { f -> f.isDirectory } ?: return emptyList()
+        val result = ArrayList<String>()
+        for (sDir in sceneFolders) {
+            val sceneName = try {
+                val meta = File(sDir, SCENE_META)
+                if (meta.exists()) JSONObject(meta.readText()).optString("name", sDir.name) else sDir.name
+            } catch (_: Exception) {
+                sDir.name
+            }
+            val names = objectsUsingModel(sDir, modelId)
+            for (objName in names) {
+                result.add("$objName ($sceneName)")
+            }
+        }
+        return result
+    }
+
+    /** Есть ли объекты во всех сценах проекта, которые ссылаются на общую модель. */
+    fun isModelUsedInProject(projectDir: File, modelId: String): Boolean {
+        val scenesDir = File(projectDir, "scenes")
+        val sceneFolders = scenesDir.listFiles { f -> f.isDirectory } ?: return false
+        return sceneFolders.any { isModelUsed(it, modelId) }
     }
 
     /** Есть ли объекты, которые ссылаются на модель из библиотеки. */
@@ -514,6 +579,22 @@ object SceneAssetManager {
         // Модель из библиотеки, на которую есть ссылки, не удаляем: объекты перестанут её показывать
         if (type == TYPE_MODELS && isModelUsed(sceneDir, id)) return false
         val parent = typeDir(sceneDir, type)
+        return isInside(dir, parent) && dir.deleteRecursively()
+    }
+
+    /** Удаляет общий ресурс (или устаревший ресурс сцены), проверяя использование 3D-модели во всём проекте. */
+    fun deleteShared(projectDir: File?, sceneDir: File?, type: String, id: String): Boolean {
+        val owner = findSharedOwnerDir(projectDir, sceneDir, type, id) ?: return false
+        if (type == TYPE_MODELS) {
+            val used = if (projectDir != null && owner == projectDir) {
+                isModelUsedInProject(projectDir, id)
+            } else {
+                isModelUsed(owner, id)
+            }
+            if (used) return false
+        }
+        val dir = findById(owner, type, id) ?: return false
+        val parent = typeDir(owner, type)
         return isInside(dir, parent) && dir.deleteRecursively()
     }
 

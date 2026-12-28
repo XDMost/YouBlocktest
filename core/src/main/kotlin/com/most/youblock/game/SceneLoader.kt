@@ -119,18 +119,19 @@ object SceneLoader {
             val projectName = projectJson?.getString("name", projectDir.name()) ?: projectDir.name()
             val isVertical = projectJson?.getBoolean("isVertical", true) ?: true
 
+            val sharedProjectDir = projectDir?.takeIf { it.isDirectory }
             LoadedScene(
                 projectName = projectName,
                 sceneName = sceneName,
-                objects = loadObjects(sceneDir),
+                objects = loadObjects(sceneDir, sharedProjectDir),
                 background = background,
                 isVertical = isVertical,
                 mode = mode,
-                spritesByName = loadNamedImages(sceneDir, "sprites"),
-                soundsByName = loadNamedMedia(sceneDir, "sounds"),
-                fontsByName = loadNamedFonts(sceneDir),
-                modelsByName = loadNamedModels(sceneDir),
-                videosByName = loadNamedMedia(sceneDir, "video"),
+                spritesByName = loadNamedImages(sharedProjectDir, sceneDir, "sprites"),
+                soundsByName = loadNamedMedia(sharedProjectDir, sceneDir, "sounds"),
+                fontsByName = loadNamedFonts(sharedProjectDir, sceneDir),
+                modelsByName = loadNamedModels(sharedProjectDir, sceneDir),
+                videosByName = loadNamedMedia(sharedProjectDir, sceneDir, "video"),
                 camera = loadCamera(sceneJson),
                 sceneScripts = loadSceneScripts(sceneDir)
             )
@@ -147,25 +148,41 @@ object SceneLoader {
         }
 
     /** Один проход по папке: кэшируем id -> (папка, json) чтобы не перечитывать диски в O(N*M). */
-    private fun indexAssets(sceneDir: FileHandle, type: String): Map<String, Pair<FileHandle, JsonValue?>> {
-        val dir = sceneDir.child("assets").child(type)
-        if (!dir.isDirectory) return emptyMap()
-        val map = HashMap<String, Pair<FileHandle, JsonValue?>>()
+    private fun indexAssetsInto(
+        rootDir: FileHandle,
+        type: String,
+        target: MutableMap<String, Pair<FileHandle, JsonValue?>>
+    ) {
+        val dir = rootDir.child("assets").child(type)
+        if (!dir.isDirectory) return
         for (entry in dir.list()) {
             if (!entry.isDirectory) continue
             val json = parseJsonSafe(entry.child("asset.json"))
             val id = json?.getString("id", "") ?: ""
-            if (id.isNotEmpty()) map[id] = entry to json
+            if (id.isNotEmpty()) target[id] = entry to json
+        }
+    }
+
+    /** Объединяет устаревшие ресурсы сцены с общими ресурсами проекта (общие имеют приоритет при совпадении id). */
+    private fun indexSharedAssets(
+        projectDir: FileHandle?,
+        sceneDir: FileHandle,
+        type: String
+    ): Map<String, Pair<FileHandle, JsonValue?>> {
+        val map = HashMap<String, Pair<FileHandle, JsonValue?>>()
+        indexAssetsInto(sceneDir, type, map)
+        if (projectDir != null && projectDir.path() != sceneDir.path()) {
+            indexAssetsInto(projectDir, type, map)
         }
         return map
     }
 
-    private fun loadObjects(sceneDir: FileHandle): List<SceneObject> {
+    private fun loadObjects(sceneDir: FileHandle, projectDir: FileHandle?): List<SceneObject> {
         val objectsDir = sceneDir.child("assets").child("objects")
         if (!objectsDir.isDirectory) return emptyList()
 
-        val sprites = indexAssets(sceneDir, "sprites")
-        val models = indexAssets(sceneDir, "models")
+        val sprites = indexSharedAssets(projectDir, sceneDir, "sprites")
+        val models = indexSharedAssets(projectDir, sceneDir, "models")
 
         return objectsDir.list()
             .filter { it.isDirectory }
@@ -290,16 +307,31 @@ object SceneLoader {
         return result
     }
 
-    private fun loadNamedImages(sceneDir: FileHandle, type: String): Map<String, FileHandle> {
-        val parent = sceneDir.child("assets").child(type)
-        if (!parent.isDirectory) return emptyMap()
-        val map = LinkedHashMap<String, FileHandle>()
+    private fun collectNamedImages(
+        rootDir: FileHandle,
+        type: String,
+        map: MutableMap<String, FileHandle>
+    ) {
+        val parent = rootDir.child("assets").child(type)
+        if (!parent.isDirectory) return
         for (dir in parent.list()) {
             if (!dir.isDirectory) continue
             val img = dir.child("image.png").takeIf { it.exists() } ?: continue
             val json = parseJsonSafe(dir.child("asset.json"))
             val name = json?.getString("name", dir.name()) ?: dir.name()
             map[name] = img
+        }
+    }
+
+    private fun loadNamedImages(
+        projectDir: FileHandle?,
+        sceneDir: FileHandle,
+        type: String
+    ): Map<String, FileHandle> {
+        val map = LinkedHashMap<String, FileHandle>()
+        collectNamedImages(sceneDir, type, map)
+        if (projectDir != null && projectDir.path() != sceneDir.path()) {
+            collectNamedImages(projectDir, type, map)
         }
         return map
     }
@@ -358,10 +390,9 @@ object SceneLoader {
         return result
     }
 
-    private fun loadNamedFonts(sceneDir: FileHandle): Map<String, FileHandle> {
-        val parent = sceneDir.child("assets").child("fonts")
-        if (!parent.isDirectory) return emptyMap()
-        val map = LinkedHashMap<String, FileHandle>()
+    private fun collectNamedFonts(rootDir: FileHandle, map: MutableMap<String, FileHandle>) {
+        val parent = rootDir.child("assets").child("fonts")
+        if (!parent.isDirectory) return
         for (dir in parent.list()) {
             if (!dir.isDirectory) continue
             val fontFile = dir.list().firstOrNull { f ->
@@ -374,13 +405,24 @@ object SceneLoader {
             val name = json?.getString("name", dir.name()) ?: dir.name()
             map[name] = fontFile
         }
+    }
+
+    private fun loadNamedFonts(projectDir: FileHandle?, sceneDir: FileHandle): Map<String, FileHandle> {
+        val map = LinkedHashMap<String, FileHandle>()
+        collectNamedFonts(sceneDir, map)
+        if (projectDir != null && projectDir.path() != sceneDir.path()) {
+            collectNamedFonts(projectDir, map)
+        }
         return map
     }
 
-    private fun loadNamedMedia(sceneDir: FileHandle, type: String): Map<String, FileHandle> {
-        val parent = sceneDir.child("assets").child(type)
-        if (!parent.isDirectory) return emptyMap()
-        val map = LinkedHashMap<String, FileHandle>()
+    private fun collectNamedMedia(
+        rootDir: FileHandle,
+        type: String,
+        map: MutableMap<String, FileHandle>
+    ) {
+        val parent = rootDir.child("assets").child(type)
+        if (!parent.isDirectory) return
         for (dir in parent.list()) {
             if (!dir.isDirectory) continue
             val media = dir.list().firstOrNull { f ->
@@ -390,14 +432,28 @@ object SceneLoader {
             val name = json?.getString("name", dir.name()) ?: dir.name()
             map[name] = media
         }
+    }
+
+    private fun loadNamedMedia(
+        projectDir: FileHandle?,
+        sceneDir: FileHandle,
+        type: String
+    ): Map<String, FileHandle> {
+        val map = LinkedHashMap<String, FileHandle>()
+        collectNamedMedia(sceneDir, type, map)
+        if (projectDir != null && projectDir.path() != sceneDir.path()) {
+            collectNamedMedia(projectDir, type, map)
+        }
         return map
     }
 
-    private fun loadNamedModels(sceneDir: FileHandle): Map<String, SceneObject> {
-        val parent = sceneDir.child("assets").child("models")
-        if (!parent.isDirectory) return emptyMap()
-        val sprites = indexAssets(sceneDir, "sprites")
-        val map = LinkedHashMap<String, SceneObject>()
+    private fun collectNamedModels(
+        rootDir: FileHandle,
+        sprites: Map<String, Pair<FileHandle, JsonValue?>>,
+        map: MutableMap<String, SceneObject>
+    ) {
+        val parent = rootDir.child("assets").child("models")
+        if (!parent.isDirectory) return
         for (dir in parent.list()) {
             if (!dir.isDirectory) continue
             val modelFile = findModelFile(dir) ?: continue
@@ -411,6 +467,15 @@ object SceneLoader {
                 modelTexture = explicitTexture,
                 modelDir = dir
             )
+        }
+    }
+
+    private fun loadNamedModels(projectDir: FileHandle?, sceneDir: FileHandle): Map<String, SceneObject> {
+        val sprites = indexSharedAssets(projectDir, sceneDir, "sprites")
+        val map = LinkedHashMap<String, SceneObject>()
+        collectNamedModels(sceneDir, sprites, map)
+        if (projectDir != null && projectDir.path() != sceneDir.path()) {
+            collectNamedModels(projectDir, sprites, map)
         }
         return map
     }
