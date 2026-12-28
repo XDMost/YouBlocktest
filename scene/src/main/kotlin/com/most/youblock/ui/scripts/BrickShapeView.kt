@@ -24,7 +24,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -128,21 +127,18 @@ fun PocketBrickView(
     val effectiveParamClick = if (isDeadStructural) null else onParamClick
     val baseColor = when {
         isFrozen -> Color(0xFF5D6166)
-        isDeadStructural -> Color(def.category.colorHex).copy(alpha = 0.86f)
         else -> Color(def.category.colorHex)
     }
     val borderColor = when {
         effectiveDragging -> Color(0xFFE4E6DE)
         isFrozen -> Color(0xFF45494E)
-        isDeadStructural -> Color(def.category.borderHex).copy(alpha = 0.8f)
         else -> Color(def.category.borderHex)
     }
     val textColor = when {
         isFrozen -> Color(0xFFD0D4DA)
-        isDeadStructural -> Color.White.copy(alpha = 0.86f)
+        isDeadStructural -> Color.White.copy(alpha = 0.9f)
         else -> Color.White
     }
-    val topHighlight = Color.White.copy(alpha = if (effectiveDragging) 0.24f else if (isFrozen) 0.08f else 0.14f)
 
     val cornerDp: Dp = if (compact) 7.dp else 9.dp
     val tabDepthDp: Dp = if (compact) 5.dp else 6.dp
@@ -183,19 +179,6 @@ fun PocketBrickView(
                 )
 
                 drawPath(path = path, color = baseColor)
-                if (!isDeadStructural) {
-                    // Лёгкая объёмная заливка (сверху чуть светлее, как в Pocket Code)
-                    val gradient = Brush.verticalGradient(
-                        colors = listOf(
-                            Color.White.copy(alpha = if (effectiveDragging) 0.16f else 0.08f),
-                            Color.Transparent,
-                            Color.Black.copy(alpha = 0.14f)
-                        )
-                    )
-                    drawPath(path = path, brush = gradient)
-                } else {
-                    drawPath(path = path, color = Color.Black.copy(alpha = 0.08f))
-                }
                 drawPath(
                     path = path,
                     color = borderColor,
@@ -204,18 +187,6 @@ fun PocketBrickView(
                         join = StrokeJoin.Round
                     )
                 )
-
-                // Декоративный блик только у интерактивных блоков (у конца цикла/условия бликов нет)
-                if (!isDeadStructural) {
-                    val shineY = (if (def.shape == BrickShape.HAT) hatPx else 0f) + 1.5.dp.toPx()
-                    drawLine(
-                        color = topHighlight,
-                        start = Offset(radiusPx, shineY),
-                        end = Offset((size.width - radiusPx).coerceAtLeast(radiusPx), shineY),
-                        strokeWidth = 1.dp.toPx(),
-                        cap = StrokeCap.Round
-                    )
-                }
             }
             .padding(
                 start = if (compact) 12.dp else 14.dp,
