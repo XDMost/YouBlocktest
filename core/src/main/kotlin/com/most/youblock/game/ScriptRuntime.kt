@@ -417,7 +417,9 @@ class ScriptEngine(
         private const val MAX_SAME_SOUND_CONCURRENT = 2
         private const val MUSIC_START_GRACE_MS = 180L
         private val HAT_TYPES = setOf(
-            "when_started", "when_tapped", "when_screen_tapped", "when_screen_held", "when_object_tapped", "when_broadcast", "when_condition", "when_collides"
+            "when_started", "when_tapped", "when_screen_tapped", "when_screen_released",
+            "when_screen_held", "when_object_tapped", "when_object_released",
+            "when_broadcast", "when_condition", "when_collides"
         )
     }
 
@@ -499,12 +501,38 @@ class ScriptEngine(
         }
     }
 
+    private val pressedObjects = HashSet<ObjectRuntimeState>()
+
+    private fun hasReleaseListenerFor(obj: ObjectRuntimeState): Boolean {
+        val ownStacks = stacksByObject[obj].orEmpty()
+        if (ownStacks.any { it.hat.typeId == "when_object_released" && it.hat.str("target").trim().isEmpty() }) {
+            return true
+        }
+        for ((_, allStacks) in stacksByObject) {
+            for (stack in allStacks) {
+                if (stack.hat.typeId == "when_object_released") {
+                    val targetName = stack.hat.str("target").trim()
+                    if (targetName.isNotEmpty() && targetName.equals(obj.name, ignoreCase = true)) {
+                        return true
+                    }
+                }
+            }
+        }
+        return false
+    }
+
     fun handleTap(worldX: Float, worldY: Float): Boolean {
         if (disposed || !hasAnyScripts) return false
+        pressedObjects.clear()
         var hitAny = false
+        var capturedRelease = false
         val topDown = objects.sortedWith(compareByDescending<ObjectRuntimeState> { it.layer }.thenByDescending { it.layerOrder })
         for (obj in topDown) {
             if (!obj.containsPoint2d(worldX, worldY)) continue
+            if (!capturedRelease && hasReleaseListenerFor(obj)) {
+                pressedObjects.add(obj)
+                capturedRelease = true
+            }
             val stacks = stacksByObject[obj].orEmpty()
             for (stack in stacks) {
                 if (stack.hat.typeId == "when_tapped" && stack.hat.str("target").trim().isEmpty()) {
@@ -528,6 +556,39 @@ class ScriptEngine(
             if (hitAny) break
         }
         return hitAny
+    }
+
+    fun handleRelease(worldX: Float, worldY: Float): Boolean {
+        if (disposed || !hasAnyScripts) {
+            pressedObjects.clear()
+            return false
+        }
+        val releasedTargets = HashSet<ObjectRuntimeState>(pressedObjects)
+        pressedObjects.clear()
+        if (releasedTargets.isEmpty()) return false
+        var firedAny = false
+        for (obj in releasedTargets) {
+            val stacks = stacksByObject[obj].orEmpty()
+            for (stack in stacks) {
+                if (stack.hat.typeId == "when_object_released" && stack.hat.str("target").trim().isEmpty()) {
+                    spawn(obj, stack)
+                    firedAny = true
+                }
+            }
+            // События «При отпускании от «объект»» из любых скриптов (включая глобальные файлы)
+            for ((owner, allStacks) in stacksByObject) {
+                for (stack in allStacks) {
+                    if (stack.hat.typeId == "when_object_released") {
+                        val targetName = stack.hat.str("target").trim()
+                        if (targetName.isNotEmpty() && targetName.equals(obj.name, ignoreCase = true)) {
+                            spawn(owner, stack)
+                            firedAny = true
+                        }
+                    }
+                }
+            }
+        }
+        return firedAny
     }
 
     private fun getOrCreateDisplay(name: String): VariableDisplay =
@@ -618,9 +679,11 @@ class ScriptEngine(
             obj.y - halfH <= bottom || obj.y + halfH >= top
     }
     private val firedHolds = HashSet<Any>()
+    private var wasScreenTouched = false
 
     private fun pollScreenInput(dt: Float) {
-        if (Gdx.input.justTouched()) {
+        val justTouched = Gdx.input.justTouched()
+        if (justTouched) {
             for ((owner, allStacks) in stacksByObject) {
                 for (stack in allStacks) {
                     if (stack.hat.typeId == "when_screen_tapped") spawn(owner, stack)
@@ -628,6 +691,7 @@ class ScriptEngine(
             }
         }
         if (Gdx.input.isTouched) {
+            wasScreenTouched = true
             pressTime += dt
             for ((owner, allStacks) in stacksByObject) {
                 for (stack in allStacks) {
@@ -640,6 +704,14 @@ class ScriptEngine(
                 }
             }
         } else {
+            if (wasScreenTouched || justTouched) {
+                wasScreenTouched = false
+                for ((owner, allStacks) in stacksByObject) {
+                    for (stack in allStacks) {
+                        if (stack.hat.typeId == "when_screen_released") spawn(owner, stack)
+                    }
+                }
+            }
             pressTime = 0f
             firedHolds.clear()
         }

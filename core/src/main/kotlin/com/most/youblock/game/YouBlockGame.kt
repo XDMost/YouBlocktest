@@ -173,6 +173,10 @@ class YouBlockGame(
     private var debugOn = false
     private var debugLines: List<String> = emptyList()
     private var isLoading = false
+    private var isSceneSwitching = false
+    private var scriptTouchDown = false
+    private var lastScriptTouchX = 0f
+    private var lastScriptTouchY = 0f
     private var emptyMessage = "Сцены не найдены"
 
     // Состояние визуального редактора (используется только при editorMode = true)
@@ -448,6 +452,7 @@ class YouBlockGame(
                 touchRotateCamera = false
                 touchCamAnglesActive = false
                 touchCamPointerId = -1
+                scriptTouchDown = false
                 current?.dispose()
                 current = uploadStagedScene(ready)
                 current?.let { loaded ->
@@ -455,6 +460,7 @@ class YouBlockGame(
                     else applySavedSceneCamera(loaded)
                 }
                 isLoading = false
+                isSceneSwitching = false
             } else {
                 ready.disposePixmaps()
             }
@@ -472,7 +478,17 @@ class YouBlockGame(
                         false
                     }
                     if (!joystickConsumed && !camRotatedByTouch && Gdx.input.justTouched()) {
-                        handleScriptTap(r, Gdx.input.x.toFloat(), Gdx.input.y.toFloat())
+                        scriptTouchDown = true
+                        lastScriptTouchX = Gdx.input.x.toFloat()
+                        lastScriptTouchY = Gdx.input.y.toFloat()
+                        handleScriptTap(r, lastScriptTouchX, lastScriptTouchY)
+                    } else if (scriptTouchDown && Gdx.input.isTouched) {
+                        lastScriptTouchX = Gdx.input.x.toFloat()
+                        lastScriptTouchY = Gdx.input.y.toFloat()
+                    }
+                    if (scriptTouchDown && !Gdx.input.isTouched) {
+                        scriptTouchDown = false
+                        handleScriptRelease(r, lastScriptTouchX, lastScriptTouchY)
                     }
                     pushTouchWorld(r)
                     r.scriptEngine.update(dt, worldW, worldH)
@@ -547,7 +563,7 @@ class YouBlockGame(
                 Gdx.gl.glClear(GL20.GL_COLOR_BUFFER_BIT or GL20.GL_DEPTH_BUFFER_BIT)
                 Gdx.gl.glEnable(GL20.GL_BLEND)
                 Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA)
-                if (r != null && !isLoading) {
+                if (r != null && (!isLoading || isSceneSwitching)) {
                     viewport.apply()
                     drawWorld(r)
                     if (GameMenuBridge.showHitboxes) {
@@ -608,7 +624,19 @@ class YouBlockGame(
                 false
             }
             if (!uiHandled && !freeCamera && !menuOpen && !joystickConsumed && !camRotatedByTouch && Gdx.input.justTouched()) {
-                handleScriptTap(r, Gdx.input.x.toFloat(), Gdx.input.y.toFloat())
+                scriptTouchDown = true
+                lastScriptTouchX = Gdx.input.x.toFloat()
+                lastScriptTouchY = Gdx.input.y.toFloat()
+                handleScriptTap(r, lastScriptTouchX, lastScriptTouchY)
+            } else if (scriptTouchDown && Gdx.input.isTouched) {
+                lastScriptTouchX = Gdx.input.x.toFloat()
+                lastScriptTouchY = Gdx.input.y.toFloat()
+            }
+            if (scriptTouchDown && !Gdx.input.isTouched) {
+                scriptTouchDown = false
+                if (!uiHandled && !freeCamera && !menuOpen) {
+                    handleScriptRelease(r, lastScriptTouchX, lastScriptTouchY)
+                }
             }
             pushTouchWorld(r)
             r.scriptEngine.update(Gdx.graphics.deltaTime, worldW, worldH)
@@ -645,7 +673,7 @@ class YouBlockGame(
 
         uiViewport.apply()
         val overlayTitle = when {
-            isLoading -> if (showLoadingText) "Загрузка проекта" else ""
+            isLoading -> if (showLoadingText && !isSceneSwitching) "Загрузка проекта" else ""
             r != null -> r.title
             else -> emptyMessage
         }
@@ -725,10 +753,12 @@ class YouBlockGame(
     private fun startAsyncLoad(
         scene: LoadedScene?,
         supplier: (() -> LoadedScene?)?,
-        listSupplier: (() -> List<LoadedScene>)? = null
+        listSupplier: (() -> List<LoadedScene>)? = null,
+        isSceneSwitch: Boolean = false
     ) {
         val gen = ++loadGeneration
         isLoading = true
+        isSceneSwitching = isSceneSwitch && current != null
         lastError = null
         failedCount = 0
 
@@ -1645,7 +1675,8 @@ class YouBlockGame(
     private fun applyEditorScriptTransforms(r: SceneRender) {
         fun plainNum(raw: String?): Float? = raw?.trim()?.replace(',', '.')?.toFloatOrNull()
         val hatTypes = setOf(
-            "when_started", "when_tapped", "when_screen_tapped", "when_screen_held", "when_object_tapped",
+            "when_started", "when_tapped", "when_screen_tapped", "when_screen_released",
+            "when_screen_held", "when_object_tapped", "when_object_released",
             "when_broadcast", "when_condition", "when_collides"
         )
 
@@ -3581,7 +3612,7 @@ class YouBlockGame(
         val list = sceneList
         if (list.isEmpty()) return
         index = (index + direction + list.size) % list.size
-        startAsyncLoad(list[index], null, null)
+        startAsyncLoad(list[index], null, null, isSceneSwitch = true)
     }
 
     private fun switchSceneByName(name: String) {
@@ -3590,7 +3621,7 @@ class YouBlockGame(
         if (targetIdx >= 0) {
             index = targetIdx
             lastError = null
-            startAsyncLoad(list[index], null, null)
+            startAsyncLoad(list[index], null, null, isSceneSwitch = true)
         } else {
             // Сообщаем, что не нашли сцену, и какие сцены доступны: видно сразу на экране
             lastError = "нет сцены «${name.trim()}», доступны: " +
@@ -3629,6 +3660,21 @@ class YouBlockGame(
                 r.scriptEngine.handleTap(wx, wy)
             }
         }
+    }
+
+    private fun handleScriptRelease(r: SceneRender, screenX: Float, screenY: Float) {
+        if (!r.scriptEngine.hasAnyScripts) return
+        val ray = camera.getPickRay(screenX, screenY)
+        if (abs(ray.direction.z) > 0.0001f) {
+            val t = -ray.origin.z / ray.direction.z
+            if (t > 0f) {
+                val wx = ray.origin.x + ray.direction.x * t
+                val wy = ray.origin.y + ray.direction.y * t
+                r.scriptEngine.handleRelease(wx, wy)
+                return
+            }
+        }
+        r.scriptEngine.handleRelease(0f, 0f)
     }
 
     private fun syncPbrVisibility(r: SceneRender) {
@@ -4439,12 +4485,13 @@ class YouBlockGame(
 
     private fun drawUi(title: String) {
         val activeRender = current
-        val visibleVars = if (!isLoading && activeRender != null) {
+        val showSceneUi = (!isLoading || isSceneSwitching) && activeRender != null
+        val visibleVars = if (showSceneUi && activeRender != null) {
             activeRender.scriptEngine.getVisibleVariableDisplays()
         } else {
             emptyList()
         }
-        val speechBubbles = if (!isLoading && activeRender != null) {
+        val speechBubbles = if (showSceneUi && activeRender != null) {
             activeRender.scriptEngine.objects.mapNotNull { obj ->
                 val text = obj.speechText
                 if (obj.visible && !text.isNullOrBlank()) {
@@ -4461,7 +4508,7 @@ class YouBlockGame(
             emptyList()
         }
         val is3dScene = activeRender != null && (activeRender.models.isNotEmpty() || activeRender.pbrScenes.isNotEmpty())
-        val visibleTexts = if (!isLoading && activeRender != null) {
+        val visibleTexts = if (showSceneUi && activeRender != null) {
             activeRender.scriptEngine.getVisibleTextDisplays()
         } else {
             emptyList()
@@ -4488,7 +4535,7 @@ class YouBlockGame(
         font.data.setScale(1f)
 
         // Экранные виртуальные джойстики (блок «Джойстик»)
-        val joysticks = if (!isLoading && activeRender != null) {
+        val joysticks = if (showSceneUi && activeRender != null) {
             activeRender.scriptEngine.getVisibleJoysticks()
         } else {
             emptyList()
@@ -4646,7 +4693,7 @@ class YouBlockGame(
         font.data.setScale(1f)
 
         if (isLoading) {
-            if (showLoadingText) {
+            if (showLoadingText && !isSceneSwitching) {
                 layout.setText(font, title)
                 font.draw(batch, title, (worldW - layout.width) * 0.5f, (worldH + layout.height) * 0.5f)
             }

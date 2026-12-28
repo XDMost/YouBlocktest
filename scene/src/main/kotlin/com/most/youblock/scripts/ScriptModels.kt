@@ -288,6 +288,13 @@ object BrickCatalog {
             templateEn = "When screen is tapped"
         ),
         BrickTypeDef(
+            typeId = "when_screen_released",
+            category = BrickCategory.EVENT,
+            shape = BrickShape.HAT,
+            templateRu = "При отпускании от экрана",
+            templateEn = "When screen is released"
+        ),
+        BrickTypeDef(
             typeId = "when_screen_held",
             category = BrickCategory.EVENT,
             shape = BrickShape.HAT,
@@ -303,6 +310,16 @@ object BrickCatalog {
             shape = BrickShape.HAT,
             templateRu = "При нажатии на «{target}»",
             templateEn = "When «{target}» is tapped",
+            params = listOf(
+                BrickParamDef("target", "Объект", "Object", BrickParamType.OBJECT, "Объект 1")
+            )
+        ),
+        BrickTypeDef(
+            typeId = "when_object_released",
+            category = BrickCategory.EVENT,
+            shape = BrickShape.HAT,
+            templateRu = "При отпускании от «{target}»",
+            templateEn = "When released from «{target}»",
             params = listOf(
                 BrickParamDef("target", "Объект", "Object", BrickParamType.OBJECT, "Объект 1")
             )
