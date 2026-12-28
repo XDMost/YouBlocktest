@@ -1514,7 +1514,10 @@ class ScriptEngine(
                 if (name.isNotEmpty()) {
                     val raw = brick.str("value")
                     val evaluated = FormulaEngine.eval(raw) { key -> resolveFormulaValue(obj, key) }
-                    val finalVal = evaluated?.asText() ?: if (hasMarkedVar(raw)) replaceMarkedVars(obj, raw) else raw
+                    val finalVal = evaluated?.asText()
+                        ?: if (FormulaEngine.hasMarkedVar(raw)) {
+                            FormulaEngine.replaceMarkedVars(raw) { key -> resolveFormulaValue(obj, key) }
+                        } else raw
                     variables[name] = finalVal
                     getOrCreateDisplay(name).value = finalVal
                 }
@@ -2433,20 +2436,6 @@ class ScriptEngine(
         return FormulaEngine.evalNumber(raw, fallback) { key -> resolveFormulaValue(obj, key) }
     }
 
-    private val markedVarRegex = Regex("""\*([^*\(\),;"'\r\n+\-/%^=<>]+)\*""")
-
-    private fun hasMarkedVar(s: String): Boolean =
-        markedVarRegex.findAll(s).any { it.groupValues[1].isNotBlank() }
-
-    private fun replaceMarkedVars(obj: ObjectRuntimeState, s: String): String =
-        markedVarRegex.replace(s) { m ->
-            val name = m.groupValues[1].trim()
-            if (name.isEmpty()) m.value
-            else resolveFormulaValue(obj, name)?.asText()
-                ?: resolveFormulaValue(obj, name.lowercase())?.asText()
-                ?: "0"
-        }
-
     private fun evalText(obj: ObjectRuntimeState, raw: String): String {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return raw
@@ -2455,7 +2444,7 @@ class ScriptEngine(
         val hasFormulaOps = trimmed.any { it in "+-*/%^()=<>" } ||
             trimmed.contains("&&") || trimmed.contains("||") || trimmed.contains("!=") ||
             trimmed.contains("≤") || trimmed.contains("≥") || trimmed.contains("≠")
-        val hasVarMarker = hasMarkedVar(trimmed)
+        val hasVarMarker = FormulaEngine.hasMarkedVar(trimmed)
         if (hasQuotes || hasFormulaOps) {
             var resolvedVar = false
             val res = FormulaEngine.eval(trimmed) { key ->
@@ -2466,7 +2455,7 @@ class ScriptEngine(
                 return res.asText()
             }
             if (hasVarMarker) {
-                return replaceMarkedVars(obj, raw)
+                return FormulaEngine.replaceMarkedVars(raw) { key -> resolveFormulaValue(obj, key) }
             }
         }
         return raw

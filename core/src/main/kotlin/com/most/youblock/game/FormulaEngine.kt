@@ -74,6 +74,20 @@ object FormulaEngine {
         return eval(raw, resolver)?.asBool() ?: false
     }
 
+    private val markedVarRegex = Regex("""\*([^*\(\),;"'\r\n+\-/%^=<>]+)\*""")
+
+    fun hasMarkedVar(s: String): Boolean =
+        s.contains('*') && markedVarRegex.findAll(s).any { it.groupValues[1].isNotBlank() }
+
+    fun replaceMarkedVars(s: String, resolver: (String) -> Value?): String {
+        if (!s.contains('*')) return s
+        return markedVarRegex.replace(s) { m ->
+            val name = m.groupValues[1].trim()
+            if (name.isEmpty()) m.value
+            else resolver(name)?.asText() ?: resolver(name.lowercase())?.asText() ?: "0"
+        }
+    }
+
     private sealed class Token {
         data class Num(val v: Double) : Token()
         data class Str(val v: String) : Token()
@@ -317,7 +331,7 @@ object FormulaEngine {
         private fun parsePrimary(): Value {
             return when (val t = next()) {
                 is Token.Num -> Value.Num(t.v)
-                is Token.Str -> Value.Str(t.v)
+                is Token.Str -> Value.Str(replaceMarkedVars(t.v, resolver))
                 is Token.Var -> {
                     val name = t.name.trim()
                     resolver(name) ?: resolver(name.lowercase()) ?: Value.Num(0.0)
