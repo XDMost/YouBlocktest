@@ -1278,6 +1278,13 @@ class ScriptEngine(
                 for (t in resolvePhysicsTargets(obj, brick.str("target"))) t.transparencyPercent = a
                 fiber.pc++
             }
+            "change_transparency" -> {
+                val d = evalNumber(obj, brick.str("delta", "10"), 10f)
+                for (t in resolvePhysicsTargets(obj, brick.str("target"))) {
+                    t.transparencyPercent = (t.transparencyPercent + d).coerceIn(0f, 100f)
+                }
+                fiber.pc++
+            }
             "set_brightness" -> {
                 val br = evalNumber(obj, brick.str("brightness", "100"), 100f).coerceIn(0f, 200f)
                 for (t in resolvePhysicsTargets(obj, brick.str("target"))) t.brightnessPercent = br

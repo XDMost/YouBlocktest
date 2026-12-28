@@ -655,6 +655,16 @@ object BrickCatalog {
             )
         ),
         BrickTypeDef(
+            typeId = "change_transparency",
+            category = BrickCategory.LOOKS,
+            shape = BrickShape.STACK,
+            templateRu = "Изменить прозрачность на {delta}%",
+            templateEn = "Change transparency by {delta}%",
+            params = listOf(
+                BrickParamDef("delta", "Изменение (%)", "Delta (%)", BrickParamType.NUMBER, "10")
+            )
+        ),
+        BrickTypeDef(
             typeId = "set_brightness",
             category = BrickCategory.LOOKS,
             shape = BrickShape.STACK,
@@ -1759,6 +1769,7 @@ object BrickCatalog {
             withTarget("set_size", "Размер {target}: {size}%", "Set size of {target} to {size}%"),
             withTarget("change_size", "Изменить размер {target} на {delta}%", "Change size of {target} by {delta}%"),
             withTarget("set_transparency", "Прозрачность {target}: {alpha}%", "Set transparency of {target} to {alpha}%"),
+            withTarget("change_transparency", "Изменить прозрачность {target} на {delta}%", "Change transparency of {target} by {delta}%"),
             withTarget("set_brightness", "Яркость {target}: {brightness}%", "Set brightness of {target} to {brightness}%"),
             withTarget("change_brightness", "Изменить яркость {target} на {delta}%", "Change brightness of {target} by {delta}%"),
             withTarget("say_text", "{target} говорит: {text}", "{target} says: {text}"),

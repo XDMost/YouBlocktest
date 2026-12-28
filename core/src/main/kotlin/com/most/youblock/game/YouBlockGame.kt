@@ -1795,6 +1795,9 @@ class YouBlockGame(
                         val clamped = a.coerceIn(0f, 100f)
                         targets.forEach { it.transparencyPercent = clamped }
                     }
+                    "change_transparency" -> plainNum(brick.params["delta"])?.let { d ->
+                        targets.forEach { it.transparencyPercent = (it.transparencyPercent + d).coerceIn(0f, 100f) }
+                    }
                     "set_brightness" -> plainNum(brick.params["brightness"])?.let { br ->
                         val clamped = br.coerceIn(0f, 200f)
                         targets.forEach { it.brightnessPercent = clamped }
