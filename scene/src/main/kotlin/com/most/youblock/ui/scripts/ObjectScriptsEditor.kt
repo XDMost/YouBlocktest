@@ -213,16 +213,25 @@ fun ObjectScriptsEditor(
             var skipUntil = -1
             for (item in layoutBlocks) {
                 if (item.index <= skipUntil) continue
-                val isCollapsedCap = item.def.shape == BrickShape.CAP_START &&
-                    collapsedBlockIds.contains(item.block.id)
-                if (isCollapsedCap) {
-                    val endIdx = BrickCatalog.findMatchingEndIndex(blocks, item.index)
-                    if (endIdx != null && endIdx > item.index) {
-                        val nextAfterEnd = layoutBlocks.firstOrNull { it.index == endIdx + 1 }
-                        val endsStack = nextAfterEnd == null || nextAfterEnd.def.shape == BrickShape.HAT
-                        result.add(item.copy(isStackEnd = endsStack))
-                        skipUntil = endIdx
-                        continue
+                val isCollapsedBranch = collapsedBlockIds.contains(item.block.id) &&
+                    (item.def.shape == BrickShape.CAP_START || item.def.shape == BrickShape.HAT)
+                if (isCollapsedBranch) {
+                    if (item.def.shape == BrickShape.HAT) {
+                        val endIdx = BrickCatalog.branchRange(blocks, item.index).last
+                        if (endIdx > item.index) {
+                            result.add(item.copy(isStackEnd = true))
+                            skipUntil = endIdx
+                            continue
+                        }
+                    } else {
+                        val endIdx = BrickCatalog.findMatchingEndIndex(blocks, item.index)
+                        if (endIdx != null && endIdx > item.index) {
+                            val nextAfterEnd = layoutBlocks.firstOrNull { it.index == endIdx + 1 }
+                            val endsStack = nextAfterEnd == null || nextAfterEnd.def.shape == BrickShape.HAT
+                            result.add(item.copy(isStackEnd = endsStack))
+                            skipUntil = endIdx
+                            continue
+                        }
                     }
                 }
                 result.add(item)
@@ -1336,14 +1345,20 @@ fun ObjectScriptsEditor(
                             key = { _, item -> item.block.id }
                         ) { visibleIdx, item ->
                             val isDeadStructural = BrickCatalog.isStructural(item.def.typeId)
-                            val canCollapse = item.def.shape == BrickShape.CAP_START &&
-                                BrickCatalog.findMatchingEndIndex(blocks, item.index) != null
+                            val collapseEndIdx = when (item.def.shape) {
+                                BrickShape.CAP_START -> BrickCatalog.findMatchingEndIndex(blocks, item.index)
+                                BrickShape.HAT -> BrickCatalog.branchRange(blocks, item.index).last.takeIf { it > item.index }
+                                else -> null
+                            }
+                            val canCollapse = collapseEndIdx != null
                             val isCollapsed = canCollapse && collapsedBlockIds.contains(item.block.id)
-                            val hiddenCount = if (isCollapsed) {
-                                val endIdx = BrickCatalog.findMatchingEndIndex(blocks, item.index)
-                                if (endIdx != null && endIdx > item.index) {
-                                    (item.index + 1 until endIdx).count { !BrickCatalog.isStructural(blocks[it].typeId) }
-                                } else 0
+                            val hiddenCount = if (isCollapsed && collapseEndIdx != null && collapseEndIdx > item.index) {
+                                val range = if (item.def.shape == BrickShape.HAT) {
+                                    (item.index + 1)..collapseEndIdx
+                                } else {
+                                    (item.index + 1) until collapseEndIdx
+                                }
+                                range.count { !BrickCatalog.isStructural(blocks[it].typeId) }
                             } else 0
                             val isDragging = item.block.id == draggingBlockId
                             val inGroup = draggingGroupIds.contains(item.block.id)
@@ -1466,10 +1481,12 @@ fun ObjectScriptsEditor(
                                     }
                                 )
                                 if (canCollapse) {
+                                    val arrowTopPad = if (item.def.shape == BrickShape.HAT) 8.dp else 0.dp
+                                    val arrowBottomPad = if (item.def.shape == BrickShape.HAT) 0.dp else 2.dp
                                     Box(
                                         modifier = Modifier
                                             .align(Alignment.CenterEnd)
-                                            .padding(end = 18.dp, bottom = 6.dp)
+                                            .padding(end = 18.dp, top = arrowTopPad, bottom = arrowBottomPad)
                                             .size(48.dp)
                                             .clip(CircleShape)
                                             .clickable {
