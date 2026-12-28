@@ -281,6 +281,13 @@ object BrickCatalog {
             templateEn = "When tapped"
         ),
         BrickTypeDef(
+            typeId = "when_released",
+            category = BrickCategory.EVENT,
+            shape = BrickShape.HAT,
+            templateRu = "При отпускании",
+            templateEn = "When released"
+        ),
+        BrickTypeDef(
             typeId = "when_screen_tapped",
             category = BrickCategory.EVENT,
             shape = BrickShape.HAT,
@@ -1792,6 +1799,7 @@ object BrickCatalog {
         listOfNotNull(
             // События
             withTarget("when_tapped", "При нажатии на «{target}»", "When «{target}» is tapped"),
+            withTarget("when_released", "При отпускании от «{target}»", "When released from «{target}»"),
             run {
                 val base = byIdMap["when_collides"] ?: return@run null
                 val targetP = BrickParamDef("target", "С кем", "With object", BrickParamType.OBJECT, "Объект 2")
@@ -1869,8 +1877,8 @@ object BrickCatalog {
         return if (!isGlobal) {
             base
         } else {
-            // В глобальных скриптах убираем дубликат when_object_tapped, т.к. сам when_tapped уже имеет выбор объекта
-            base.filterNot { it.typeId == "when_object_tapped" }
+            // В глобальных скриптах убираем дубликаты when_object_tapped и when_object_released, т.к. when_tapped и when_released уже имеют выбор объекта
+            base.filterNot { it.typeId == "when_object_tapped" || it.typeId == "when_object_released" }
                 .map { globalOverrides[it.typeId] ?: it }
         }
     }

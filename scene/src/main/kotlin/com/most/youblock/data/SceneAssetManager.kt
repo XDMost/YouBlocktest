@@ -649,7 +649,7 @@ object SceneAssetManager {
             val blocks = root.optJSONArray("blocks") ?: org.json.JSONArray().also { root.put("blocks", it) }
 
             val hatTypes = setOf(
-                "when_started", "when_tapped", "when_object_tapped",
+                "when_started", "when_tapped", "when_released", "when_object_tapped",
                 "when_screen_released", "when_object_released",
                 "when_broadcast", "when_condition", "when_collides"
             )

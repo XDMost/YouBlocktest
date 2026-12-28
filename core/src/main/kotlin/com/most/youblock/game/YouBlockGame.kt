@@ -1675,7 +1675,7 @@ class YouBlockGame(
     private fun applyEditorScriptTransforms(r: SceneRender) {
         fun plainNum(raw: String?): Float? = raw?.trim()?.replace(',', '.')?.toFloatOrNull()
         val hatTypes = setOf(
-            "when_started", "when_tapped", "when_screen_tapped", "when_screen_released",
+            "when_started", "when_tapped", "when_released", "when_screen_tapped", "when_screen_released",
             "when_screen_held", "when_object_tapped", "when_object_released",
             "when_broadcast", "when_condition", "when_collides"
         )

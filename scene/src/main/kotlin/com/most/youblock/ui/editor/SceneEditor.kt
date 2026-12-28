@@ -170,7 +170,7 @@ fun SceneEditor(
                             if (isEn) "Tap object" else "Тап по объ."
                         }
                     }
-                    "when_object_released" -> {
+                    "when_released", "when_object_released" -> {
                         val t = params["target"]?.trim().orEmpty()
                         if (t.isNotEmpty()) {
                             if (isEn) "Release: $t" else "Отп.: $t"

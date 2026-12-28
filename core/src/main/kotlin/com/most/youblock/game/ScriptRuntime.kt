@@ -417,7 +417,7 @@ class ScriptEngine(
         private const val MAX_SAME_SOUND_CONCURRENT = 2
         private const val MUSIC_START_GRACE_MS = 180L
         private val HAT_TYPES = setOf(
-            "when_started", "when_tapped", "when_screen_tapped", "when_screen_released",
+            "when_started", "when_tapped", "when_released", "when_screen_tapped", "when_screen_released",
             "when_screen_held", "when_object_tapped", "when_object_released",
             "when_broadcast", "when_condition", "when_collides"
         )
@@ -503,16 +503,30 @@ class ScriptEngine(
 
     private val pressedObjects = HashSet<ObjectRuntimeState>()
 
-    private fun hasReleaseListenerFor(obj: ObjectRuntimeState): Boolean {
-        val ownStacks = stacksByObject[obj].orEmpty()
-        if (ownStacks.any { it.hat.typeId == "when_object_released" && it.hat.str("target").trim().isEmpty() }) {
-            return true
+    private fun isSelfTargetName(rawTarget: String): Boolean {
+        val t = rawTarget.trim()
+        return t.isEmpty() ||
+            t.equals("себя", ignoreCase = true) ||
+            t.equals("self", ignoreCase = true) ||
+            t.equals("this", ignoreCase = true) ||
+            t.equals("этот объект", ignoreCase = true)
+    }
+
+    private fun targetMatchesObject(owner: ObjectRuntimeState, rawTarget: String, obj: ObjectRuntimeState): Boolean {
+        val t = rawTarget.trim()
+        return if (isSelfTargetName(t)) {
+            owner === obj
+        } else {
+            t.equals(obj.name, ignoreCase = true)
         }
-        for ((_, allStacks) in stacksByObject) {
+    }
+
+    private fun hasReleaseListenerFor(obj: ObjectRuntimeState): Boolean {
+        for ((owner, allStacks) in stacksByObject) {
             for (stack in allStacks) {
-                if (stack.hat.typeId == "when_object_released") {
-                    val targetName = stack.hat.str("target").trim()
-                    if (targetName.isNotEmpty() && targetName.equals(obj.name, ignoreCase = true)) {
+                val tId = stack.hat.typeId
+                if (tId == "when_released" || tId == "when_object_released") {
+                    if (targetMatchesObject(owner, stack.hat.str("target"), obj)) {
                         return true
                     }
                 }
@@ -533,20 +547,11 @@ class ScriptEngine(
                 pressedObjects.add(obj)
                 capturedRelease = true
             }
-            val stacks = stacksByObject[obj].orEmpty()
-            for (stack in stacks) {
-                if (stack.hat.typeId == "when_tapped" && stack.hat.str("target").trim().isEmpty()) {
-                    spawn(obj, stack)
-                    hitAny = true
-                }
-            }
-            // События «При нажатии на «объект»» из любых скриптов (включая глобальные файлы)
             for ((owner, allStacks) in stacksByObject) {
                 for (stack in allStacks) {
                     val tId = stack.hat.typeId
                     if (tId == "when_object_tapped" || tId == "when_tapped") {
-                        val targetName = stack.hat.str("target").trim()
-                        if (targetName.isNotEmpty() && targetName.equals(obj.name, ignoreCase = true)) {
+                        if (targetMatchesObject(owner, stack.hat.str("target"), obj)) {
                             spawn(owner, stack)
                             hitAny = true
                         }
@@ -568,19 +573,11 @@ class ScriptEngine(
         if (releasedTargets.isEmpty()) return false
         var firedAny = false
         for (obj in releasedTargets) {
-            val stacks = stacksByObject[obj].orEmpty()
-            for (stack in stacks) {
-                if (stack.hat.typeId == "when_object_released" && stack.hat.str("target").trim().isEmpty()) {
-                    spawn(obj, stack)
-                    firedAny = true
-                }
-            }
-            // События «При отпускании от «объект»» из любых скриптов (включая глобальные файлы)
             for ((owner, allStacks) in stacksByObject) {
                 for (stack in allStacks) {
-                    if (stack.hat.typeId == "when_object_released") {
-                        val targetName = stack.hat.str("target").trim()
-                        if (targetName.isNotEmpty() && targetName.equals(obj.name, ignoreCase = true)) {
+                    val tId = stack.hat.typeId
+                    if (tId == "when_released" || tId == "when_object_released") {
+                        if (targetMatchesObject(owner, stack.hat.str("target"), obj)) {
                             spawn(owner, stack)
                             firedAny = true
                         }
@@ -1041,10 +1038,10 @@ class ScriptEngine(
                         val key = owner to stack
                         val selfName = stack.hat.str("selfTarget").trim()
                         val targetName = stack.hat.str("target").trim()
-                        val sources = if (selfName.isNotEmpty()) {
+                        val sources = if (!isSelfTargetName(selfName)) {
                             objects.filter { it.name.equals(selfName, ignoreCase = true) }
                         } else {
-                            listOf(owner)
+                            if (objects.contains(owner)) listOf(owner) else emptyList()
                         }
                         val hit = sources.any { src ->
                             src.visible && objects.any { other ->
